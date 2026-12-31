@@ -17,9 +17,6 @@ permissions:
 
 concurrency: release
 
-env:
-  DIC: output/Espanol_Wikcionario_2026.dic
-
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -33,6 +30,8 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt
       - run: python main.py build
+      # el nombre lleva el año y el mes
+      - run: echo "DIC=$(ls output/*.dic)" >> "$GITHUB_ENV"
 
       # una fuente rota o con otro formato no debe acabar en una release
       - name: Comprobar el diccionario
@@ -70,7 +69,7 @@ jobs:
             date=$(date -u +%Y.%m.%d)
             gh release create "v$date" "$DIC" --target "$GITHUB_SHA" --title "Diccionario $date" --notes "Diccionario completo de español para PocketBook con las fuentes de $date: $ENTRIES entradas.
 
-          Copia \`${DIC##*/}\` en \`system/dictionaries/\` del lector y reinícialo.
+          Copia \`${DIC##*/}\` en \`system/dictionaries/\` del lector, borra el \`.dic\` anterior y reinícialo.
 
           Datos bajo licencia CC BY-SA 4.0: [fuentes y licencia](https://github.com/$GH_REPO#fuentes-y-licencia)."
           fi

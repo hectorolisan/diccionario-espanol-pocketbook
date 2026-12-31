@@ -1,6 +1,6 @@
 # Diccionario completo de español para PocketBook (`.dic` / SDIC)
 
-Diccionario monolingüe de español en formato nativo de **PocketBook** (`Espanol_Wikcionario_2026.dic`), diseñado para sustituir al Wikcionario de fábrica del lector.
+Diccionario monolingüe de español en formato nativo de **PocketBook** (`Espanol_Wikcionario_AAAA_MM.dic`, con el año y el mes en que se generó), diseñado para sustituir al Wikcionario de fábrica del lector.
 
 - **2.187.542 entradas** (131.447 lemas, 5.199 remisiones resueltas, 979.627 formas flexionadas y más de 1,1 millones de derivadas y verbos con pronombres enclíticos).
 - **100 % en español** (0 definiciones en inglés, 0 fichas vacías).
@@ -14,16 +14,16 @@ Diccionario monolingüe de español en formato nativo de **PocketBook** (`Espano
 
 Descarga el archivo listo para usar desde la última publicación en Releases:
 
-👉 **[Descargar `Espanol_Wikcionario_2026.dic` (52,0 MB)](https://github.com/hectorolisan/diccionario-espanol-pocketbook/releases/latest/download/Espanol_Wikcionario_2026.dic)**
+👉 **[Descargar la última versión (52,0 MB)](https://github.com/hectorolisan/diccionario-espanol-pocketbook/releases/latest)**
 
-(O visita la página de [Releases](https://github.com/hectorolisan/diccionario-espanol-pocketbook/releases) para ver las notas de la versión.)
+El archivo `.dic` está en el apartado *Assets* de la publicación.
 
 ## Instalación en PocketBook
 
 Funciona en lectores PocketBook (Verse, Era, InkPad, Touch Lux, etc.):
 
 1. Conecta el PocketBook al ordenador por cable USB.
-2. Copia `Espanol_Wikcionario_2026.dic` dentro de la carpeta **`system/dictionaries/`** del lector.
+2. Copia el archivo `.dic` dentro de la carpeta **`system/dictionaries/`** del lector. Si ya tenías una versión anterior, bórrala: al cambiar el nombre, no se sobrescribe.
    > *En macOS o Linux la carpeta `system` puede aparecer oculta; en Finder pulsa `⌘ + Shift + .` para mostrar carpetas ocultas.*
 3. Expulsa el dispositivo de forma segura y **reinicia** el PocketBook.
 4. Al abrir un libro y pulsar sobre una palabra, toca el selector de diccionario y elige **`Español (Wikcionario 2026)`** (también puedes dejarlo por defecto en *Ajustes → Idioma → Diccionarios*).
@@ -119,7 +119,7 @@ pip install -r requirements.txt
 ### Uso
 
 ```bash
-# Descargar las fuentes que falten y generar output/Espanol_Wikcionario_2026.dic (~2-5 min)
+# Descargar las fuentes que falten y generar output/Espanol_Wikcionario_AAAA_MM.dic (~2-5 min)
 python main.py build [carpeta_fuentes]
 
 # Consultar palabras o locuciones
@@ -130,7 +130,7 @@ python main.py dump [archivo.dic] salida.tsv
 ```
 
 - `[carpeta_fuentes]`: carpeta de las fuentes descargadas (por defecto, `sources/`).
-- `[archivo.dic]`: diccionario que se consulta o vuelca (por defecto, el generado en `output/`).
+- `[archivo.dic]`: diccionario que se consulta o vuelca (por defecto, el más reciente de `output/`).
 
 ### Estructura del proyecto
 

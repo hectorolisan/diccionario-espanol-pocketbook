@@ -5,6 +5,7 @@ import html
 import re
 import sys
 
+from datetime import datetime, timezone
 from pathlib import Path
 from rich.markup import escape
 
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 SOURCES_DIR = ROOT / "sources"
 LANG_DIR = ROOT / "data" / "lang_es_v2"
 OUTPUT_DIR = ROOT / "output"
-DIC_PATH = OUTPUT_DIR / "Espanol_Wikcionario_2026.dic"
+DIC_PATH = OUTPUT_DIR / f"Espanol_Wikcionario_{datetime.now(timezone.utc):%Y_%m}.dic"
 
 
 def to_markup(body: str) -> str:
@@ -78,7 +79,8 @@ def main() -> None:
 
     command, *args = sys.argv[1:] or [""]
     # el .dic, opcional, va antes que las palabras
-    dic_path = DIC_PATH
+    # por defecto, el más reciente: con año_mes, el orden alfabético es el de fecha
+    dic_path = max(OUTPUT_DIR.glob("Espanol_Wikcionario_*.dic"), default=DIC_PATH)
     if command in ("find", "dump") and args and args[0].endswith(".dic"):
         dic_path = Path(args.pop(0))
 
