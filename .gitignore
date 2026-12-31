@@ -1,15 +1,28 @@
-# Archivos generados, fuentes descargadas y copias locales
-Espanol_Wikcionario_2026.dic
-*.dic
-*.dic.new
-fuentes/
-anterior/
-__pycache__/
-*.pyc
+# Mac OS
 .DS_Store
 
-# Archivos exclusivos de las apps complementarias del proyecto padre
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.pyc
+
+# Virtual environments
+.venv
+
+# Downloaded sources
+fuentes/
+
+# Output directory
+output/
+*.dic
+*.dic.new
+anterior/
+
+# Files that belong to the parent project's companion apps
 expresiones.tsv
 palabras_cultas.tsv
 gen_diarias.py
 lang_es/
+
+# Public directory
+!public/
+!public/**
