@@ -14,9 +14,9 @@ Diccionario monolingüe de español en formato nativo de **PocketBook** (`Espano
 
 Descarga el archivo listo para usar desde la última publicación en Releases:
 
-👉 **[Descargar `Espanol_Wikcionario_2026.dic` (52,0 MB)](https://github.com/AndreaVazquez/diccionario-espanol-pocketbook/releases/latest/download/Espanol_Wikcionario_2026.dic)**
+👉 **[Descargar `Espanol_Wikcionario_2026.dic` (52,0 MB)](https://github.com/hectorolisan/diccionario-espanol-pocketbook/releases/latest/download/Espanol_Wikcionario_2026.dic)**
 
-(O visita la página de [Releases](https://github.com/AndreaVazquez/diccionario-espanol-pocketbook/releases) para ver las notas de la versión.)
+(O visita la página de [Releases](https://github.com/hectorolisan/diccionario-espanol-pocketbook/releases) para ver las notas de la versión.)
 
 ## Instalación en PocketBook
 
