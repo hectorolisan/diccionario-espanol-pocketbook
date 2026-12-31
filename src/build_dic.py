@@ -42,6 +42,8 @@ import sys
 import zlib
 from collections import defaultdict
 
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+
 TAGS = {
     "colloquial": "coloquial", "outdated": "anticuado", "obsolete": "desusado", "derogatory": "despectivo",
     "rare": "poco usado", "figurative": "figurado", "vulgar": "vulgar", "literary": "literario",
@@ -673,10 +675,9 @@ class Dic:
         Wikcionario inglés (traducido en definiciones_es.tsv), sus variantes ortográficas y
         definiciones_vacias_es.tsv para páginas vacías sin ficha inglesa."""
         en, en_alt = load_en_glosses(os.path.join(src, "enwikt-es.jsonl.gz"))
-        here = os.path.dirname(os.path.abspath(__file__))
         # definiciones en español escritas a partir de las inglesas: palabra, categoría, inglés, español
         es = {}
-        path = os.path.join(here, "definiciones_es.tsv")
+        path = os.path.join(DATA_DIR, "definiciones_es.tsv")
         if os.path.exists(path):
             for line in open(path, encoding="utf-8"):
                 p = line.rstrip("\n").split("\t")
@@ -684,7 +685,7 @@ class Dic:
                     es[tuple(p[:3])] = p[3].strip()
         # definiciones en español para páginas vacías de eswikt sin entrada en enwikt: palabra, categoría, español
         es_empty = {}
-        epath = os.path.join(here, "definiciones_vacias_es.tsv")
+        epath = os.path.join(DATA_DIR, "definiciones_vacias_es.tsv")
         if os.path.exists(epath):
             for line in open(epath, encoding="utf-8"):
                 p = line.rstrip("\n").split("\t")
@@ -915,7 +916,7 @@ class Dic:
             self.expr_rank[w] = 0 if is_idiom else 2
         # refranes citados sin definición en el Wikcionario: refranes_es.tsv
         prov_es = {}
-        ppath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "refranes_es.tsv")
+        ppath = os.path.join(DATA_DIR, "refranes_es.tsv")
         if os.path.exists(ppath):
             for line in open(ppath, encoding="utf-8"):
                 parts = line.rstrip("\n").split("\t")
@@ -1644,7 +1645,7 @@ def main(src, out_path):
             bodies[w] = b
         if i % 100000 == 0:
             print(f"  {i}/{len(words)}", file=sys.stderr)
-    sup = os.path.join(os.path.dirname(os.path.abspath(__file__)), "suplemento.tsv")
+    sup = os.path.join(DATA_DIR, "suplemento.tsv")
     if os.path.exists(sup):
         extra = {}
         for line in open(sup, encoding="utf-8"):

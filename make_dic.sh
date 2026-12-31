@@ -15,6 +15,6 @@ if [ ! -d wordnet ]; then
   get https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip wordnet.zip
   unzip -q wordnet.zip
 fi
-python3 "$HERE/build_dic.py" "$W" "$W/diccionario.tsv"
-python3 "$HERE/sdic.py" write "$W/diccionario.tsv" "$HERE/Espanol_Wikcionario_2026.dic" "$HERE/lang_es_v2"
-python3 "$HERE/sdic.py" find "$HERE/Espanol_Wikcionario_2026.dic" vilipendiada zafios desdén ineluctablemente menoscabándolo díjole | head -60
+python3 "$HERE/src/build_dic.py" "$W" "$W/diccionario.tsv"
+python3 "$HERE/src/sdic.py" write "$W/diccionario.tsv" "$HERE/Espanol_Wikcionario_2026.dic" "$HERE/data/lang_es_v2"
+python3 "$HERE/src/sdic.py" find "$HERE/Espanol_Wikcionario_2026.dic" vilipendiada zafios desdén ineluctablemente menoscabándolo díjole | head -60
