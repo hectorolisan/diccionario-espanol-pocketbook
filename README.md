@@ -129,7 +129,7 @@ python main.py find [archivo.dic] vilipendiada sonreír "a carta cabal" zeitgeis
 python main.py dump [archivo.dic] salida.tsv
 ```
 
-- `[carpeta_fuentes]`: carpeta de las fuentes descargadas (por defecto, `fuentes/`).
+- `[carpeta_fuentes]`: carpeta de las fuentes descargadas (por defecto, `sources/`).
 - `[archivo.dic]`: diccionario que se consulta o vuelca (por defecto, el generado en `output/`).
 
 ### Estructura del proyecto
@@ -142,7 +142,7 @@ diccionario-espanol-pocketbook/
 │   ├── definiciones_vacias_es.tsv # 1.907 definiciones de páginas vacías sin entrada inglesa
 │   ├── refranes_es.tsv            # 388 explicaciones de refranes citados sin significado
 │   └── suplemento.tsv             # 164 fichas y variantes de locuciones latinas y extranjerismos cultos
-├── fuentes/                       # Fuentes descargadas (se crea al generar)
+├── sources/                       # Fuentes descargadas (se crea al generar)
 ├── output/                        # Diccionario generado (se crea al generar)
 ├── public/
 │   └── cover.webp

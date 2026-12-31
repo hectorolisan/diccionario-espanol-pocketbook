@@ -13,7 +13,7 @@ from src.download import download_sources
 from src.sdic import Reader, read_tsv, write
 
 ROOT = Path(__file__).resolve().parent
-SOURCES_DIR = ROOT / "fuentes"
+SOURCES_DIR = ROOT / "sources"
 LANG_DIR = ROOT / "data" / "lang_es_v2"
 OUTPUT_DIR = ROOT / "output"
 DIC_PATH = OUTPUT_DIR / "Espanol_Wikcionario_2026.dic"

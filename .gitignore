@@ -9,7 +9,7 @@ __pycache__/
 .venv
 
 # Downloaded sources
-fuentes/
+sources/
 
 # Output directory
 output/
