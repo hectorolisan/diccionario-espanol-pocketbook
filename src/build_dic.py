@@ -1122,7 +1122,8 @@ class Dic:
             ffreq[fold(w)] += n
 
         # adverbios en -mente: ineluctable → ineluctablemente, rápido → rápidamente
-        for a in self.real:
+        # sorted: el orden de un set cambia en cada ejecución y decide qué palabra se queda cada hueco
+        for a in sorted(self.real):
             if not (a.islower() and " " not in a and WORD_CHARS.match(a) and "adj" in pos_of(a)):
                 continue
             fem = a[:-1] + "a" if a.endswith("o") else a
@@ -1141,7 +1142,7 @@ class Dic:
         # superlativos y diminutivos que aparecen en la lista de frecuencias
         sup_bases: dict[str, str] = {}
         dim_bases: dict[str, str] = {}
-        for w in set(self.real) | set(self.forms):
+        for w in sorted(self.real | set(self.forms)):
             if not w.islower() or " " in w or len(w) < 3:
                 continue
             ps = pos_of(w) if w in self.real else {p for l in self.resolve(w) for p in pos_of(l)}
@@ -1180,7 +1181,7 @@ class Dic:
 
         # prefijos productivos inequívocos (antivicio, autosabotaje, sobrecompensar, superdivertido…)
         pref_bases: dict[str, str] = {}
-        for w in self.real - self.from_en:
+        for w in sorted(self.real - self.from_en):
             if w.islower() and " " not in w and len(w) >= 5 and w.isalpha() and pos_of(w) & {"noun", "adj", "verb", "adv"}:
                 pref_bases.setdefault(fold(w), w)
         for w, n in self.freq.items():
@@ -1214,7 +1215,7 @@ class Dic:
         # verbos con pronombres
         n_other = len(self.derived)
         verbs = sorted((v for v in self.real if re.fullmatch(r"[a-zñ]*([aei]r|ír)", v) and "verb" in pos_of(v)),
-                       key=lambda v: -self.fam.get(v, 0))
+                       key=lambda v: (-self.fam.get(v, 0), v))
         top = set(verbs[:N_VERB_ALL])
         for v in verbs:
             for kind, base in self.verb_bases(v):
@@ -1655,7 +1656,7 @@ class Dic:
             if x in seen or len(p) > 5 or (x in self.real and x != w):
                 continue
             seen.add(x)
-            nxt = list(self.forms.get(x, ()))
+            nxt = sorted(self.forms.get(x, ()))
             if x in self.pointer_only:
                 nxt.append(self.pointer_only[x][1])
             stack += [p + [y] for y in nxt]
