@@ -43,10 +43,10 @@ from typing import Any, Iterable, Iterator, Sequence
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
-Entry = dict[str, Any]                                    # kaikki.org JSON: entry or sense
-EnSense = tuple[str, str, list[str], list[str], str]      # pos, gloss, tags, topics, example
-Relations = dict[str, dict[str, set[str]]]                # word → {related word: parts of speech}
-Section = tuple[str, str]                                 # lemma, html
+Entry = dict[str, Any]                                    # JSON de kaikki.org: entrada o acepción
+EnSense = tuple[str, str, list[str], list[str], str]      # categoría, definición, tags, topics, ejemplo
+Relations = dict[str, dict[str, set[str]]]                # palabra → {relacionada: categorías}
+Section = tuple[str, str]                                 # lema, html
 
 TAGS = {
     "colloquial": "coloquial", "outdated": "anticuado", "obsolete": "desusado", "derogatory": "despectivo",
@@ -433,7 +433,7 @@ def jsonl(path: str) -> Iterator[Entry]:
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8") as f:
         for line in f:
-            # cheap text filter: skip json.loads on other languages
+            # filtro de texto barato: evita json.loads en otros idiomas
             if '"lang_code": "es"' not in line:
                 continue
             e = json.loads(line)
@@ -443,7 +443,7 @@ def jsonl(path: str) -> Iterator[Entry]:
 
 def load_es(path: str) -> list[Entry]:
     """Wikcionario español, sin campos que no se usan. Con caché."""
-    # parsing takes minutes; cache valid while newer than source
+    # leer la fuente tarda minutos; la caché vale mientras sea más nueva
     cache = path + ".pkl"
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return pickle.load(open(cache, "rb"))
@@ -580,7 +580,7 @@ def load_wordnet(mcr_path: str, wn_dir: str) -> tuple[dict[str, list[str]], dict
         for line in open(os.path.join(wn_dir, fn), encoding="latin-1"):
             if line.startswith("  "):
                 continue
-            # offset, lex file, type, word count (hex), words, pointer count, pointers of 4 fields; "!" = antonym
+            # posición, archivo, tipo, n.º de palabras (hex), palabras, n.º de punteros, punteros de 4 campos; «!» = antónimo
             parts = line.split(" | ")[0].split()
             off, ss_type = parts[0], parts[2]
             i = 4 + 2 * int(parts[3], 16)
@@ -616,7 +616,7 @@ class Dic:
         self.entries: dict[str, list[Entry]] = defaultdict(list)  # palabra → entradas con acepciones reales o remisiones
         self.forms: dict[str, set[str]] = defaultdict(set)  # forma → lemas
         self.pointer_only: dict[str, tuple[str, str]] = {}  # palabra sin acepciones propias → (tipo, destino)
-        self.real: set[str] = set()  # words with own definition
+        self.real: set[str] = set()  # palabras con definición propia
         empty: dict[str, Entry] = {}  # páginas sin definiciones: sonreír, retroceder
         for e in load_es(os.path.join(src, "eswikt.jsonl.gz")):
             w = e.get("word", "").strip()
@@ -898,7 +898,7 @@ class Dic:
                         if x and x != w:
                             idx = [i.strip() for i in re.split(r"[,;]", it.get("sense_index", "") or "") if i.strip()]
                             weak = bool(idx) and all(marked.get(i, False) for i in idx)
-                            # "~" = only regional, slang or dated senses: scores less in extra_relations
+                            # «~» = solo acepciones regionales, coloquiales o anticuadas: puntúa menos en extra_relations
                             inv[x].setdefault(w, set()).add(pos + ("~" if weak else ""))
                             if key == "synonyms":
                                 self.known[w].add(x)
@@ -933,8 +933,8 @@ class Dic:
         secciones de locuciones y refranes (con su significado cuando lo trae). Una cita tiene que
         contener la palabra de su página: así se descartan trozos rotos como «de espaldas» en «gato»."""
         print("expresiones…", file=sys.stderr)
-        self.expr_def: dict[str, str] = {}  # expression → meaning
-        self.expr_rank: dict[str, int] = {}  # 0 idiom, 1 cited only, 2 compound noun
+        self.expr_def: dict[str, str] = {}  # expresión → significado
+        self.expr_rank: dict[str, int] = {}  # 0 locución, 1 solo citada, 2 nombre compuesto
         cited: dict[str, set[str]] = defaultdict(set)
         for w, es in self.entries.items():
             if " " not in w or w[0].isupper() or len(w) > 80 or w not in self.real:
@@ -1711,7 +1711,7 @@ def build_tsv(src: str | Path, out_path: str | Path) -> None:
                 bodies[w] = [(key, b)]
     print(f"fichas: {len(bodies)}", file=sys.stderr)
 
-    # reader search ignores accents: words with same key share one entry
+    # el lector busca sin tildes: las palabras con la misma clave comparten ficha
     groups: dict[str, list[str]] = defaultdict(list)
     for w in bodies:
         groups[fold(w)].append(w)

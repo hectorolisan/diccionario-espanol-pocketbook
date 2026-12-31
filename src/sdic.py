@@ -17,7 +17,7 @@ import zlib
 from pathlib import Path
 from typing import Iterable, Iterator
 
-Record = tuple[str, str]     # word, HTML body
+Record = tuple[str, str]     # palabra, cuerpo HTML
 
 MAX_COMP = 4096
 MAX_RECS = 100
@@ -53,7 +53,7 @@ def collates_section(table: dict[str, str]) -> bytes:
     """Tabla de plegado en binario: pares UTF-16 carácter, sustituto."""
     out = bytearray()
     for c in sorted(table, key=lambda ch: ch.encode("utf-16-be")):
-        # table slots hold one UTF-16 unit; surrogate pairs do not fit
+        # cada hueco de la tabla es una unidad UTF-16; los pares sustitutos no caben
         if len(c.encode("utf-16-le")) != 2:
             continue
         to = table[c]
@@ -96,7 +96,7 @@ def make_blocks(entries: list[Record]) -> list[tuple[str, bytes]]:
             r = record(*entries[j])
             if raw_len + len(r) + 2 > MAX_RAW - 2:
                 break
-            # copy compressor to measure the closed block without closing the real one
+            # copia del compresor: mide el bloque cerrado sin cerrar el de verdad
             t = c.copy()
             tail = t.compress(r + b"\0\0") + t.flush()
             if len(out) + len(tail) > MAX_COMP:
@@ -144,7 +144,7 @@ def write(entries: Iterable[Record], out_path: str | Path, lang_dir: str | Path)
         sparse += struct.pack("<H", len(comp)) + w.encode("utf-8") + b"\0"
     sparse += b"\0\0"
 
-    # header goes last: it needs the section offsets
+    # la cabecera va al final: necesita las posiciones de las secciones
     out = bytearray(0x80)
     pos = {}
     pos["meta"] = len(out); out += struct.pack("<I", len(meta_b)) + meta_b
@@ -186,7 +186,7 @@ class Reader:
             self.table[a] = "" if b == b"\0\0" else b.decode("utf-16-le")
         sparse_off, first = struct.unpack_from("<II", data, 0x38)
         sparse = zlib.decompress(data[sparse_off + 4:first])
-        self.index: list[tuple[int, int, str]] = []  # offset, size, first word of each block
+        self.index: list[tuple[int, int, str]] = []  # posición, tamaño y primera palabra de cada bloque
         p, o = 0, first
         while p + 2 <= len(sparse):
             bs, = struct.unpack_from("<H", sparse, p)
@@ -224,7 +224,7 @@ class Reader:
         k = sort_key(word, self.table)
         i = max(0, bisect.bisect_right(self.keys, k) - 1)
         hits = []
-        # words with same key can spill into the next or previous block
+        # las palabras con la misma clave pueden caer en el bloque anterior o el siguiente
         for j in (i - 1, i, i + 1):
             if 0 <= j < len(self.index):
                 hits += [(w, b) for w, b in self.block(j) if sort_key(w, self.table) == k]

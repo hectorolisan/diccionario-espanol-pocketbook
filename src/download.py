@@ -20,7 +20,7 @@ def fetch(url: str, path: Path) -> None:
         return
 
     print(f"descargando {path.name}…")
-    # An interrupted download must not pass for a complete source
+    # una descarga a medias no debe pasar por fuente completa
     part = path.with_name(path.name + ".part")
     with urlopen(url, timeout=TIMEOUT) as response, part.open("wb") as out:
         shutil.copyfileobj(response, out)
