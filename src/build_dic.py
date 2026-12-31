@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 """Diccionario de español para PocketBook a partir del Wikcionario, con sinónimos y antónimos.
 
-Fuentes (en la carpeta que se pasa como primer argumento):
+Fuentes (en la carpeta que recibe build_tsv; las descarga download.py):
   eswikt.jsonl.gz      Wikcionario en español, extracción de kaikki.org/eswiktionary (CC BY-SA)
   enwikt-es.jsonl.gz   entradas españolas del Wikcionario en inglés, kaikki.org/dictionary/Spanish (CC BY-SA)
   wn-data-spa.tab      WordNet español del MCR, github.com/omwn/omw-data (CC BY 3.0)
@@ -29,8 +28,6 @@ Qué hace:
 - Muchas páginas del Wikcionario español se quedaron sin definiciones al borrar las copiadas del DRAE
   (sonreír, retroceder, casualidad): cuando una palabra no tiene ninguna en español, lleva la escrita
   en definiciones_es.tsv a partir de la del Wikcionario inglés o, si aún no la hay, la inglesa, marcada.
-
-Uso: build_dic.py carpeta_fuentes salida.tsv
 """
 import gzip
 import html
@@ -1634,7 +1631,7 @@ def fit(body):
             return b + "<br/>…"
 
 
-def main(src, out_path):
+def build_tsv(src, out_path):
     d = Dic(src)
     words = set(d.entries) | set(d.forms) | set(d.expr_def) | set(d.expr_by_word) | set(d.derived)
     full_cache, short_cache = {}, {}
@@ -1689,7 +1686,3 @@ def main(src, out_path):
             b = fit(b).replace("\t", " ").replace("\n", " ")
             out.write(f"{w}\t{b}\n")
     print(f"fichas compartidas por tildes/eñe: {merged}", file=sys.stderr)
-
-
-if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])

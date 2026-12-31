@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Lectura y escritura de diccionarios de PocketBook (.dic, formato SDIC).
 
 Estructura del archivo:
@@ -10,16 +9,9 @@ Estructura del archivo:
   bloques: zlib de registros «u16 longitud, palabra\\0, « » + cuerpo + « \\n»\\0», terminados en \\0\\0;
            cada bloque comprimido ocupa como mucho 4096 bytes y lleva como mucho 100 registros.
 El lector busca plegando la palabra con la tabla de collates y compara con la primera palabra de cada bloque.
-
-Uso:
-  sdic.py write entrada.tsv salida.dic carpeta_lang     (palabra<TAB>cuerpo HTML; carpeta con metadata.json,
-                                                          collates.txt, morphems.txt y keyboard.txt)
-  sdic.py dump entrada.dic salida.tsv
-  sdic.py find entrada.dic palabra…
 """
 import json
 import struct
-import sys
 import zlib
 
 MAX_COMP = 4096
@@ -108,7 +100,14 @@ def make_blocks(entries):
     return blocks
 
 
+def read_tsv(path):
+    """palabra<TAB>cuerpo HTML → [(palabra, cuerpo)]"""
+    with open(path, encoding="utf-8") as f:
+        return [tuple(line.rstrip("\n").split("\t", 1)) for line in f]
+
+
 def write(entries, out_path, lang_dir):
+    """Escribe el .dic; lang_dir lleva metadata.json, collates.txt, morphems.txt y keyboard.txt."""
     import os
     meta = json.load(open(os.path.join(lang_dir, "metadata.json"), encoding="utf-8"))
     table = load_collates(os.path.join(lang_dir, "collates.txt"))
@@ -208,27 +207,3 @@ class Reader:
                 hits += [(w, b) for w, b in self.block(j) if sort_key(w, self.table) == k]
         exact = [h for h in hits if h[0] == word]
         return exact or hits
-
-
-def main():
-    cmd = sys.argv[1]
-    if cmd == "write":
-        entries = []
-        for line in open(sys.argv[2], encoding="utf-8"):
-            w, b = line.rstrip("\n").split("\t", 1)
-            entries.append((w, b))
-        n, nb = write(entries, sys.argv[3], sys.argv[4])
-        print(f"{n} entradas en {nb} bloques → {sys.argv[3]}")
-    elif cmd == "dump":
-        with open(sys.argv[3], "w", encoding="utf-8") as out:
-            for w, b in Reader(sys.argv[2]):
-                out.write(f"{w}\t{b}\n")
-    elif cmd == "find":
-        r = Reader(sys.argv[2])
-        for w in sys.argv[3:]:
-            for hw, b in r.find(w)[:1] or [(None, None)]:
-                print(f"== {w} → {hw}\n{b}\n")
-
-
-if __name__ == "__main__":
-    main()
