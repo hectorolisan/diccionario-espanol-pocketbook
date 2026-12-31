@@ -87,7 +87,7 @@ armarse la marimorena · locución verbal
 
 - Python 3.10 o superior
 - pip (gestor de paquetes de Python)
-- Unos 2 GB de disco y 8 GB de memoria libre para generar el diccionario completo
+- Unos 2 GB de disco y 6 GB de memoria libre para generar el diccionario completo
 
 ### Preparación
 
@@ -119,7 +119,7 @@ pip install -r requirements.txt
 ### Uso
 
 ```bash
-# Descargar las fuentes que falten y generar output/Espanol_Wikcionario_2026.dic (~7-15 min)
+# Descargar las fuentes que falten y generar output/Espanol_Wikcionario_2026.dic (~2-5 min)
 python main.py build [carpeta_fuentes]
 
 # Consultar palabras o locuciones

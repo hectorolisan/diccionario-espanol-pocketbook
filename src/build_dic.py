@@ -29,6 +29,7 @@ Qué hace:
   (sonreír, retroceder, casualidad): cuando una palabra no tiene ninguna en español, lleva la escrita
   en definiciones_es.tsv a partir de la del Wikcionario inglés o, si aún no la hay, la inglesa, marcada.
 """
+import gc
 import gzip
 import html
 import json
@@ -38,8 +39,10 @@ import re
 import sys
 import zlib
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Sequence
+from typing import Any, Callable, Iterable, Iterator, Sequence
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 
@@ -280,6 +283,7 @@ def nuclei(w: str) -> list[list[int]]:
     return out
 
 
+@lru_cache(maxsize=1024)      # cada forma verbal se repite con todos sus pronombres
 def stressed(w: str) -> int:
     """Núcleo tónico de w (índice en nuclei(w))."""
     ns = nuclei(w)
@@ -291,22 +295,28 @@ def stressed(w: str) -> int:
     return len(ns) - 2 if w[-1] in VOWELS or w[-1] in "ns" else len(ns) - 1
 
 
+def trim_base(base: str, clitic: str) -> str:
+    """Verbo sin la letra que pierde ante el pronombre: sentad + os → senta, digamos + se → digamo."""
+    if clitic == "os" and base.endswith("d") and base != "id":
+        base = base[:-1]
+        if base.endswith("i"):                    # vestid + os → vestíos
+            base = base[:-1] + "í"
+    elif clitic in ("nos", "se") and base.endswith("mos"):
+        base = base[:-1]
+    return base
+
+
 def attach(base: str, clitics: tuple[str, ...]) -> str:
     """Verbo + pronombres con la tilde que toque: dijo + le → díjole, dando + se + lo → dándoselo,
     sentad + os → sentaos, digamos + se + lo → digámoselo."""
     k = stressed(base)
-    if clitics[0] == "os" and base.endswith("d") and base != "id":
-        base = base[:-1]
-        if base.endswith("i"):                    # vestid + os → vestíos
-            base = base[:-1] + "í"
-    elif clitics[0] in ("nos", "se") and base.endswith("mos"):
-        base = base[:-1]
-
+    base = trim_base(base, clitics[0])
     w = base + "".join(clitics)
 
     def hiatus(i: int) -> bool:  # la tilde de reír, oír, vestíos se escribe siempre
         return w[i] in "íú" and ((i > 0 and w[i - 1] in "aeoáéó") or (i + 1 < len(w) and w[i + 1] in "aeoáéó"))
-    w = "".join(UNACC[c] if c in UNACC and i < len(base) and not hiatus(i) else c for i, c in enumerate(w))
+    if not w.isascii():
+        w = "".join(UNACC[c] if c in UNACC and i < len(base) and not hiatus(i) else c for i, c in enumerate(w))
     ns = nuclei(w)
     if len(ns) - k - 1 < 2 or any(w[i] in UNACC for i in ns[k]):
         return w
@@ -340,6 +350,8 @@ def shares_stem(w1: str, w2: str) -> bool:
         return False
     if _stem_match(a, b):
         return True
+    if not a.startswith(STEM_PREFIXES) and not b.startswith(STEM_PREFIXES):
+        return False
     for p in STEM_PREFIXES:
         if a.startswith(p) and len(a) - len(p) >= 4 and _stem_match(a[len(p):], b):
             return True
@@ -420,13 +432,19 @@ def real_senses(e: Entry) -> list[Entry]:
     return [s for s in e.get("senses", []) if classify(s)[0] == "real"]
 
 
+UNACCENT = str.maketrans("áéíóúüñÁÉÍÓÚÜÑàèìòùâêîôûäëïö", "aeiouunAEIOUUNaeiouaeiouaeio")
+
+
 def fold(s: str) -> str:
     """Clave sin tildes ni eñe, como la que usa el ebook para buscar."""
-    tr = str.maketrans("áéíóúüñÁÉÍÓÚÜÑàèìòùâêîôûäëïö", "aeiouunAEIOUUNaeiouaeiouaeio")
-    return s.translate(tr).lower()
+    return s.lower() if s.isascii() else s.translate(UNACCENT).lower()
 
 
 # ---------- fuentes ----------
+
+ENTRY_FIELDS = ("word", "pos", "pos_title", "senses", "forms", "synonyms", "antonyms", "related", "idioms",
+                "proverbs", "etymology_texts")
+
 
 def jsonl(path: str) -> Iterator[Entry]:
     """Entradas en español de un JSONL, con o sin gzip."""
@@ -442,20 +460,22 @@ def jsonl(path: str) -> Iterator[Entry]:
 
 
 def load_es(path: str) -> list[Entry]:
-    """Wikcionario español, sin campos que no se usan. Con caché."""
-    # leer la fuente tarda minutos; la caché vale mientras sea más nueva
-    cache = path + ".pkl"
-    if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
-        return pickle.load(open(cache, "rb"))
+    """Wikcionario español, solo con los campos que se usan."""
     out = []
+    shared: dict[tuple[str, ...], list[str]] = {}     # millones de formas repiten unas pocas listas de etiquetas
+
+    def share(tags: list[str] | None) -> list[str]:
+        """La misma lista para las mismas etiquetas."""
+        return shared.setdefault(tuple(tags or ()), tags or [])
+
     for e in jsonl(path):
-        for k in ("translations", "categories", "sounds", "hyphenations", "etymology_links", "descendants",
-                  "head_templates", "wikipedia", "inflection_templates"):
-            e.pop(k, None)
+        e = {k: e[k] for k in ENTRY_FIELDS if k in e}
         for s in e.get("senses", []):
             s.pop("categories", None)
+        if e.get("forms"):
+            e["forms"] = [{"form": f.get("form"), "tags": share(f.get("tags")), "raw_tags": share(f.get("raw_tags"))}
+                          for f in e["forms"]]
         out.append(e)
-    pickle.dump(out, open(cache, "wb"), protocol=5)
     return out
 
 
@@ -479,9 +499,6 @@ def load_en_relations(path: str) -> tuple[Relations, Relations]:
 
 def load_la(path: str) -> list[Entry]:
     """Locuciones y refranes latinos con definición en español dentro de eswikt.jsonl.gz."""
-    cache = path + ".la.pkl"
-    if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
-        return pickle.load(open(cache, "rb"))
     out = []
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8") as f:
@@ -503,7 +520,6 @@ def load_la(path: str) -> list[Entry]:
             for s in e.get("senses", []):
                 s.pop("categories", None)
             out.append(e)
-    pickle.dump(out, open(cache, "wb"), protocol=5)
     return out
 
 
@@ -520,9 +536,6 @@ def good_en_word(w: str) -> bool:
 def load_en_glosses(path: str) -> tuple[dict[str, tuple[list[EnSense], list[str]]], dict[str, str]]:
     """(en_rich, en_alt): palabra → ([(categoría, definición, tags, topics, ejemplo)], [formas])
     y variantes ortográficas limpias (remplazar → reemplazar) del Wikcionario inglés."""
-    cache = path[:-len(".jsonl.gz")] + ".rich.pkl" if path.endswith(".jsonl.gz") else path + ".rich.pkl"
-    if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
-        return pickle.load(open(cache, "rb"))
     out: dict[str, tuple[list[EnSense], list[str]]] = {}
     alt: dict[str, str] = {}
     for e in jsonl(path):
@@ -559,7 +572,6 @@ def load_en_glosses(path: str) -> tuple[dict[str, tuple[list[EnSense], list[str]
             if f and f != w and " " not in f and WORD_CHARS.match(f) and f not in fs:
                 fs.append(f)
     out = {w: v for w, v in out.items() if v[0]}
-    pickle.dump((out, alt), open(cache, "wb"), protocol=5)
     return out, alt
 
 
@@ -605,6 +617,42 @@ def load_freq(path: str) -> dict[str, int]:
     return freq
 
 
+def cache_of(path: str, load: Callable[[str], Any]) -> str:
+    """Archivo donde se guarda load(path) ya leído."""
+    return f"{path}.{load.__name__}.pkl"
+
+
+def save_cache(path: str, load: Callable[[str], Any]) -> None:
+    """Lee una fuente y la guarda en su caché."""
+    gc.disable()
+    cache = cache_of(path, load)
+    # una caché a medio escribir no debe pasar por buena
+    with open(cache + ".part", "wb") as f:
+        pickle.dump(load(path), f, protocol=5)
+    os.replace(cache + ".part", cache)
+
+
+def cached(path: str, load: Callable[[str], Any]) -> Any:
+    """load(path) desde su caché (la prepara fill_caches)."""
+    with open(cache_of(path, load), "rb") as f:
+        return pickle.load(f)
+
+
+def fill_caches(src: str | Path) -> None:
+    """Lee en paralelo, un proceso por lectura, las fuentes cuya caché falte o sea más vieja."""
+    jobs = []
+    for name, load in (("eswikt.jsonl.gz", load_es), ("eswikt.jsonl.gz", load_la),
+                       ("enwikt-es.jsonl.gz", load_en_glosses), ("enwikt-es.jsonl.gz", load_en_relations)):
+        path = os.path.join(src, name)
+        cache = cache_of(path, load)
+        if not os.path.exists(cache) or os.path.getmtime(cache) <= os.path.getmtime(path):
+            jobs.append((path, load))
+    if jobs:
+        with ProcessPoolExecutor(max_workers=len(jobs)) as pool:
+            # list() relanza el error de cualquier lectura
+            list(pool.map(save_cache, *zip(*jobs)))
+
+
 # ---------- diccionario ----------
 
 class Dic:
@@ -613,12 +661,13 @@ class Dic:
     def __init__(self, src: str | Path) -> None:
         """Carga las fuentes de src y calcula relaciones, expresiones y derivadas."""
         print("leyendo el Wikcionario…", file=sys.stderr)
+        fill_caches(src)
         self.entries: dict[str, list[Entry]] = defaultdict(list)  # palabra → entradas con acepciones reales o remisiones
         self.forms: dict[str, set[str]] = defaultdict(set)  # forma → lemas
         self.pointer_only: dict[str, tuple[str, str]] = {}  # palabra sin acepciones propias → (tipo, destino)
         self.real: set[str] = set()  # palabras con definición propia
         empty: dict[str, Entry] = {}  # páginas sin definiciones: sonreír, retroceder
-        for e in load_es(os.path.join(src, "eswikt.jsonl.gz")):
+        for e in cached(os.path.join(src, "eswikt.jsonl.gz"), load_es):
             w = e.get("word", "").strip()
             if not w or len(w) > 80:
                 continue
@@ -651,7 +700,7 @@ class Dic:
         # Locuciones y refranes latinos con definición en español dentro de eswikt.jsonl.gz
         existing_fold = {fold(w) for w in self.entries}
         n_la = 0
-        for e in load_la(os.path.join(src, "eswikt.jsonl.gz")):
+        for e in cached(os.path.join(src, "eswikt.jsonl.gz"), load_la):
             w = e.get("word", "").strip()
             if not w or fold(w) in existing_fold:
                 continue
@@ -701,7 +750,7 @@ class Dic:
         borrar el DRAE, formas sin lema, locuciones, refranes y léxico literario/técnico) con el
         Wikcionario inglés (traducido en definiciones_es.tsv), sus variantes ortográficas y
         definiciones_vacias_es.tsv para páginas vacías sin ficha inglesa."""
-        en, en_alt = load_en_glosses(os.path.join(src, "enwikt-es.jsonl.gz"))
+        en, en_alt = cached(os.path.join(src, "enwikt-es.jsonl.gz"), load_en_glosses)
         # definiciones en español escritas a partir de las inglesas: palabra, categoría, inglés, español
         es = {}
         path = os.path.join(DATA_DIR, "definiciones_es.tsv")
@@ -915,12 +964,7 @@ class Dic:
                         part = part.strip().lower()
                         if part and len(part.split()) <= 2 and part != w and WORD_CHARS.match(part):
                             self.known[w].add(part)
-        pk = os.path.join(src, "enwikt-es.relations2.pkl")
-        if os.path.exists(pk):
-            self.en_syn, self.en_ant = pickle.load(open(pk, "rb"))
-        else:
-            self.en_syn, self.en_ant = load_en_relations(os.path.join(src, "enwikt-es.jsonl.gz"))
-            pickle.dump((self.en_syn, self.en_ant), open(pk, "wb"))
+        self.en_syn, self.en_ant = cached(os.path.join(src, "enwikt-es.jsonl.gz"), load_en_relations)
         self.syn2w, self.w2syn, self.wn_ant = load_wordnet(os.path.join(src, "wn-data-spa.tab"),
                                                            os.path.join(src, "wordnet"))
 
@@ -1055,17 +1099,18 @@ class Dic:
         def add(w: str, base: str, note: str, exact: bool = False, allow_en: bool = False) -> None:
             """exact (verbos con pronombres): basta con que no exista tal cual (verte, aunque exista verté)
             o que lo que exista sea otra cosa (dime, aunque haya un «dime» sustantivo)."""
-            if (fold(w), base) in done:
+            key = fold(w)
+            if (key, base) in done:
                 return
             if exact:
-                if w in self.forms or fold(w) in other or \
+                if w in self.forms or key in other or \
                         (w in self.entries and (w == base or {base, self.lemma_of(base)} & set(self.resolve(w)))):
                     return
-            elif fold(w) in (taken_es if allow_en else taken):
+            elif key in (taken_es if allow_en else taken):
                 return
             else:
-                other.add(fold(w))
-            done.add((fold(w), base))
+                other.add(key)
+            done.add((key, base))
             self.derived[w].append((base, note))
 
         def pos_of(w: str) -> set[str | None]:
@@ -1174,10 +1219,11 @@ class Dic:
         for v in verbs:
             for kind, base in self.verb_bases(v):
                 for cl in ENCLITICS[kind]:
-                    w = attach(base, cl)
                     basic = len(cl) == 1 and kind in ("infinitivo", "gerundio", "tú", "usted")
-                    if v not in top and not basic and not ffreq.get(fold(w)):
+                    # la clave no lleva tildes: se descarta sin calcular dónde irían
+                    if v not in top and not basic and not ffreq.get(fold(trim_base(base, cl[0]) + "".join(cl))):
                         continue
+                    w = attach(base, cl)
                     reflexive = (cl[0] == "se" and (len(cl) == 1 or cl[1] not in ACCUS)) or \
                         (kind, cl[0]) in (("tú", "te"), ("vosotros", "os"), ("nosotros", "nos"))
                     src = v + "se" if reflexive and v + "se" in self.entries else v
@@ -1668,7 +1714,8 @@ def fit(body: str) -> str:
     """Recorta la ficha para que el registro comprimido quepa en un bloque del lector."""
     def ok(b: str) -> bool:
         raw = b.encode("utf-8")
-        return len(raw) <= MAX_BODY and len(zlib.compress(raw, 9)) <= MAX_COMP
+        # zlib nunca añade más de unas decenas de bytes: una ficha corta cabe sin comprimirla
+        return len(raw) <= MAX_COMP - 64 or (len(raw) <= MAX_BODY and len(zlib.compress(raw, 9)) <= MAX_COMP)
     if ok(body):
         return body
     b = body.encode("utf-8")[:MAX_BODY].decode("utf-8", "ignore")
@@ -1719,23 +1766,25 @@ def build_tsv(src: str | Path, out_path: str | Path) -> None:
     def tok(w: str) -> int:
         return d.freq.get(w.lower(), 0)
 
-    order = sorted(bodies, key=lambda w: (fold(w), -tok(w), w))
     merged = 0
     with open(out_path, "w", encoding="utf-8") as out:
-        for w in order:
-            secs = bodies[w]
-            seen = {l for l, _ in secs}
-            b = "<br/><br/>".join(h for _, h in secs)
-            mates = sorted((m for m in groups[fold(w)] if m != w), key=lambda m: (-tok(m), m))
-            extra = []
-            for m in mates:
-                new = [(l, h) for l, h in bodies[m] if l not in seen]
-                if new:
-                    seen.update(l for l, _ in new)
-                    extra.append("<br/><br/>".join(h for _, h in new))
-            if extra:
-                merged += 1
-                b += "".join("<br/><hr/>" + x for x in extra[:4])
-            b = fit(b).replace("\t", " ").replace("\n", " ")
-            out.write(f"{w}\t{b}\n")
+        for key in sorted(groups):
+            mates = sorted(groups[key], key=lambda w: (-tok(w), w))
+            for w in mates:
+                secs = bodies[w]
+                b = "<br/><br/>".join(h for _, h in secs)
+                seen = {l for l, _ in secs}
+                extra = []
+                for m in mates:
+                    if m == w:
+                        continue
+                    new = [(l, h) for l, h in bodies[m] if l not in seen]
+                    if new:
+                        seen.update(l for l, _ in new)
+                        extra.append("<br/><br/>".join(h for _, h in new))
+                if extra:
+                    merged += 1
+                    b += "".join("<br/><hr/>" + x for x in extra[:4])
+                b = fit(b).replace("\t", " ").replace("\n", " ")
+                out.write(f"{w}\t{b}\n")
     print(f"fichas compartidas por tildes/eñe: {merged}", file=sys.stderr)

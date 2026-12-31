@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import gc
 import html
 import re
 import sys
@@ -8,8 +9,6 @@ from pathlib import Path
 from rich.markup import escape
 
 from decorators import console, handle_errors, print_styled
-from src.build_dic import build_tsv
-from src.download import download_sources
 from src.sdic import Reader, read_tsv, write
 
 ROOT = Path(__file__).resolve().parent
@@ -30,7 +29,14 @@ def to_markup(body: str) -> str:
 @handle_errors("Error al generar el diccionario")
 def build(sources_dir: Path = SOURCES_DIR) -> None:
     """Descarga las fuentes y genera el diccionario .dic."""
+    # solo hacen falta aquí: así find y dump arrancan antes
+    from src.build_dic import build_tsv
+    from src.download import download_sources
+
     download_sources(sources_dir=sources_dir)
+
+    # millones de objetos vivos y sin ciclos: el recolector solo los repasa una y otra vez
+    gc.disable()
 
     tsv_path = sources_dir / "diccionario.tsv"
     build_tsv(sources_dir, tsv_path)

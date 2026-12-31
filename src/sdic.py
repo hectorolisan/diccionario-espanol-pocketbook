@@ -14,6 +14,7 @@ import json
 import struct
 import zlib
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -22,6 +23,7 @@ Record = tuple[str, str]     # palabra, cuerpo HTML
 MAX_COMP = 4096
 MAX_RECS = 100
 MAX_RAW = 0xFFFC
+CHUNK = 50_000               # entradas por hilo al comprimir
 
 
 # ---------- plegado ----------
@@ -82,34 +84,45 @@ def record(word: str, body: str) -> bytes:
     return struct.pack("<H", len(rec) + 2) + rec
 
 
+def fill_block(batch: list[bytes]) -> tuple[int, bytes]:
+    """Cuántos registros caben en un bloque y el bloque ya comprimido; (0, b"") si no cabe ninguno."""
+    fits, over = 0, len(batch) + 1
+    best = b""
+    n = len(batch)
+    while over - fits > 1:
+        raw = b"".join(batch[:n]) + b"\0\0"
+        size = MAX_COMP + 1
+        if len(raw) <= MAX_RAW - 2:
+            comp = zlib.compress(raw, 9)
+            size = len(comp)
+        if size <= MAX_COMP:
+            fits, best = n, comp
+        else:
+            over = n
+        # el tamaño crece casi en proporción a los registros: la regla de tres acierta en pocos intentos
+        n = min(max(n * MAX_COMP // size, fits + 1), over - 1)
+    return fits, best
+
+
+def pack(entries: list[Record]) -> list[tuple[str, bytes]]:
+    """Bloques de un tramo de entradas: [(primera palabra, bloque)]"""
+    blocks = []
+    i = 0
+    while i < len(entries):
+        n, comp = fill_block([record(*e) for e in entries[i:i + MAX_RECS]])
+        if not n:
+            raise ValueError(f"la entrada «{entries[i][0]}» no cabe en un bloque")
+        blocks.append((entries[i][0], comp))
+        i += n
+    return blocks
+
+
 def make_blocks(entries: list[Record]) -> list[tuple[str, bytes]]:
     """Agrupa los registros en bloques que, comprimidos, no pasen de 4096 bytes."""
-    blocks = []
-    i, n = 0, len(entries)
-    while i < n:
-        c = zlib.compressobj(9)
-        out = bytearray()
-        raw_len = 0
-        best = None
-        j = i
-        while j < n and j - i < MAX_RECS:
-            r = record(*entries[j])
-            if raw_len + len(r) + 2 > MAX_RAW - 2:
-                break
-            # copia del compresor: mide el bloque cerrado sin cerrar el de verdad
-            t = c.copy()
-            tail = t.compress(r + b"\0\0") + t.flush()
-            if len(out) + len(tail) > MAX_COMP:
-                break
-            best = bytes(out) + tail
-            out += c.compress(r)
-            raw_len += len(r)
-            j += 1
-        if best is None:
-            raise ValueError(f"la entrada «{entries[i][0]}» no cabe en un bloque")
-        blocks.append((entries[i][0], best))
-        i = j
-    return blocks
+    # tramos fijos: el archivo no depende del número de núcleos; zlib libera el GIL y los hilos sí cunden
+    chunks = (entries[i:i + CHUNK] for i in range(0, len(entries), CHUNK))
+    with ThreadPoolExecutor() as pool:
+        return [block for blocks in pool.map(pack, chunks) for block in blocks]
 
 
 def read_tsv(path: str | Path) -> list[Record]:

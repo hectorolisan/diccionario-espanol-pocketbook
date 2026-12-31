@@ -1,5 +1,6 @@
 import shutil
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -34,10 +35,10 @@ def download_sources(sources_dir: Path) -> None:
     sources_dir.mkdir(parents=True, exist_ok=True)
     has_wordnet = (sources_dir / "wordnet").is_dir()
 
-    for name, url in SOURCES.items():
-        if name == "wordnet.zip" and has_wordnet:
-            continue
-        fetch(url=url, path=sources_dir / name)
+    pending = [name for name in SOURCES if not (name == "wordnet.zip" and has_wordnet)]
+    with ThreadPoolExecutor() as pool:
+        # list() relanza el error de cualquier descarga
+        list(pool.map(lambda name: fetch(url=SOURCES[name], path=sources_dir / name), pending))
 
     if not has_wordnet:
         with ZipFile(sources_dir / "wordnet.zip") as archive:
