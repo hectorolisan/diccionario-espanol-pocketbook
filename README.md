@@ -136,6 +136,8 @@ python main.py dump [archivo.dic] salida.tsv
 
 ```
 diccionario-espanol-pocketbook/
+├── .github/workflows/
+│   └── release.yml                # Build y release mensual
 ├── data/
 │   ├── lang_es_v2/                # Metadatos, tabla de plegado, morfemas y teclado del formato SDIC
 │   ├── definiciones_es.tsv        # 56.675 definiciones de palabras, locuciones y refranes sin definición en el Wikcionario español
@@ -156,6 +158,16 @@ diccionario-espanol-pocketbook/
 ├── .gitignore
 ├── LICENSE
 └── README.md
+```
+
+### Release automática
+
+El día 1 de cada mes, GitHub Actions descarga las fuentes, genera el diccionario y lo compara con el de la última release. Si ha cambiado, publica una nueva (`vAAAA.MM.DD`); si es idéntico, no publica nada. La build es reproducible: las mismas fuentes y el mismo código dan siempre el mismo archivo.
+
+También se puede lanzar a mano, con o sin publicar:
+
+```bash
+gh workflow run release.yml -f publish=false
 ```
 
 ### Dependencias

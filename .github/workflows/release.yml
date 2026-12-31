@@ -1,0 +1,82 @@
+name: Release mensual
+
+on:
+  schedule:
+    # día 1 de cada mes (UTC); a y 17 para esquivar la hora punta de GitHub
+    - cron: '17 6 1 * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publicar la release si el diccionario ha cambiado
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # crear la release
+  actions: write # mantener activo el schedule
+
+concurrency: release
+
+env:
+  DIC: output/Espanol_Wikcionario_2026.dic
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - run: python main.py build
+
+      # una fuente rota o con otro formato no debe acabar en una release
+      - name: Comprobar el diccionario
+        id: check
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from src.sdic import Reader
+
+          reader = Reader(os.environ["DIC"])
+          words = ("casa", "desdeñosa", "vilipendiada", "menoscabándolo", "a carta cabal", "zeitgeist")
+          missing = [word for word in words if not reader.find(word)]
+          if reader.count < 2_000_000 or missing:
+              raise SystemExit(f"Diccionario incompleto: {reader.count} entradas, faltan {missing}")
+          print(f"entries={reader.count}")
+          PY
+
+      # la build es reproducible: mismo hash, mismas fuentes y mismo código
+      - name: Publicar si ha cambiado
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ENTRIES: ${{ steps.check.outputs.entries }}
+          PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
+        run: |
+          new="sha256:$(sha256sum "$DIC" | cut -d ' ' -f 1)"
+          old=$(gh api "repos/$GH_REPO/releases?per_page=1" --jq '.[0].assets[0].digest // ""')
+          echo "Nuevo: $new ($ENTRIES entradas)"
+          echo "Publicado: ${old:-ninguno}"
+          if [ "$new" = "$old" ]; then
+            echo "::notice::Sin cambios: no se publica nada"
+          elif [ "$PUBLISH" != true ]; then
+            echo "::notice::Hay cambios, pero la publicación está desactivada en esta ejecución"
+          else
+            date=$(date -u +%Y.%m.%d)
+            gh release create "v$date" "$DIC" --target "$GITHUB_SHA" --title "Diccionario $date" --notes "Diccionario completo de español para PocketBook con las fuentes de $date: $ENTRIES entradas.
+
+          Copia \`${DIC##*/}\` en \`system/dictionaries/\` del lector y reinícialo.
+
+          Datos bajo licencia CC BY-SA 4.0: [fuentes y licencia](https://github.com/$GH_REPO#fuentes-y-licencia)."
+          fi
+
+      # GitHub apaga los schedule de un repositorio público tras 60 días sin actividad
+      - name: Mantener activo el schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/enable"
