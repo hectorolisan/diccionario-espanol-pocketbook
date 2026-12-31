@@ -14,6 +14,11 @@ import json
 import struct
 import zlib
 
+from pathlib import Path
+from typing import Iterable, Iterator
+
+Record = tuple[str, str]     # word, HTML body
+
 MAX_COMP = 4096
 MAX_RECS = 100
 MAX_RAW = 0xFFFC
@@ -21,7 +26,7 @@ MAX_RAW = 0xFFFC
 
 # ---------- plegado ----------
 
-def load_collates(path):
+def load_collates(path: str | Path) -> dict[str, str]:
     """collates.txt → {carácter: sustituto} ('' para los que se ignoran)."""
     table = {}
     for line in open(path, encoding="utf-8").read().split("\n"):
@@ -33,18 +38,22 @@ def load_collates(path):
     return table
 
 
-def fold_key(word, table):
+def fold_key(word: str, table: dict[str, str]) -> str:
+    """Palabra tal como la compara el lector: sin tildes ni signos."""
     return "".join(table.get(c, c) for c in word)
 
 
-def sort_key(word, table):
+def sort_key(word: str, table: dict[str, str]) -> bytes:
+    """Clave de orden del índice."""
     # el lector compara cadenas UTF-16
     return fold_key(word, table).encode("utf-16-be")
 
 
-def collates_section(table):
+def collates_section(table: dict[str, str]) -> bytes:
+    """Tabla de plegado en binario: pares UTF-16 carácter, sustituto."""
     out = bytearray()
     for c in sorted(table, key=lambda ch: ch.encode("utf-16-be")):
+        # table slots hold one UTF-16 unit; surrogate pairs do not fit
         if len(c.encode("utf-16-le")) != 2:
             continue
         to = table[c]
@@ -52,7 +61,8 @@ def collates_section(table):
     return bytes(out)
 
 
-def morphems_section(text, table):
+def morphems_section(text: str, table: dict[str, str]) -> bytes:
+    """Morfemas plegados en binario, uno por línea del texto."""
     out = bytearray()
     for line in text.split("\n"):
         line = fold_key(line.strip(), table)
@@ -64,14 +74,15 @@ def morphems_section(text, table):
 
 # ---------- escritura ----------
 
-def record(word, body):
+def record(word: str, body: str) -> bytes:
+    """Registro binario de una ficha."""
     rec = word.encode("utf-8") + b"\0" + (" " + body + " \n").encode("utf-8") + b"\0"
     if len(rec) + 2 > MAX_RAW:
         raise ValueError(f"entrada demasiado larga: {word}")
     return struct.pack("<H", len(rec) + 2) + rec
 
 
-def make_blocks(entries):
+def make_blocks(entries: list[Record]) -> list[tuple[str, bytes]]:
     """Agrupa los registros en bloques que, comprimidos, no pasen de 4096 bytes."""
     blocks = []
     i, n = 0, len(entries)
@@ -85,6 +96,7 @@ def make_blocks(entries):
             r = record(*entries[j])
             if raw_len + len(r) + 2 > MAX_RAW - 2:
                 break
+            # copy compressor to measure the closed block without closing the real one
             t = c.copy()
             tail = t.compress(r + b"\0\0") + t.flush()
             if len(out) + len(tail) > MAX_COMP:
@@ -100,14 +112,16 @@ def make_blocks(entries):
     return blocks
 
 
-def read_tsv(path):
+def read_tsv(path: str | Path) -> list[Record]:
     """palabra<TAB>cuerpo HTML → [(palabra, cuerpo)]"""
     with open(path, encoding="utf-8") as f:
-        return [tuple(line.rstrip("\n").split("\t", 1)) for line in f]
+        return [(word, body) for word, body in (line.rstrip("\n").split("\t", 1) for line in f)]
 
 
-def write(entries, out_path, lang_dir):
-    """Escribe el .dic; lang_dir lleva metadata.json, collates.txt, morphems.txt y keyboard.txt."""
+def write(entries: Iterable[Record], out_path: str | Path, lang_dir: str | Path) -> tuple[int, int]:
+    """Escribe el .dic; lang_dir lleva metadata.json, collates.txt, morphems.txt y keyboard.txt.
+
+    Devuelve (entradas, bloques)."""
     import os
     meta = json.load(open(os.path.join(lang_dir, "metadata.json"), encoding="utf-8"))
     table = load_collates(os.path.join(lang_dir, "collates.txt"))
@@ -130,6 +144,7 @@ def write(entries, out_path, lang_dir):
         sparse += struct.pack("<H", len(comp)) + w.encode("utf-8") + b"\0"
     sparse += b"\0\0"
 
+    # header goes last: it needs the section offsets
     out = bytearray(0x80)
     pos = {}
     pos["meta"] = len(out); out += struct.pack("<I", len(meta_b)) + meta_b
@@ -154,7 +169,10 @@ def write(entries, out_path, lang_dir):
 # ---------- lectura ----------
 
 class Reader:
-    def __init__(self, path):
+    """Diccionario .dic abierto: iterable y con búsqueda como la del lector."""
+
+    def __init__(self, path: str | Path) -> None:
+        """Carga el archivo y su índice; falla si no es un SDIC íntegro."""
         self.data = data = open(path, "rb").read()
         assert data[:4] == b"SDIC", "no es un diccionario de PocketBook"
         self.count, = struct.unpack_from("<I", data, 8)
@@ -168,7 +186,8 @@ class Reader:
             self.table[a] = "" if b == b"\0\0" else b.decode("utf-16-le")
         sparse_off, first = struct.unpack_from("<II", data, 0x38)
         sparse = zlib.decompress(data[sparse_off + 4:first])
-        self.index, p, o = [], 0, first
+        self.index: list[tuple[int, int, str]] = []  # offset, size, first word of each block
+        p, o = 0, first
         while p + 2 <= len(sparse):
             bs, = struct.unpack_from("<H", sparse, p)
             if bs == 0:
@@ -180,7 +199,8 @@ class Reader:
         assert o == len(data), "los bloques no cuadran con el tamaño del archivo"
         self.keys = [sort_key(w, self.table) for _, _, w in self.index]
 
-    def block(self, i):
+    def block(self, i: int) -> list[Record]:
+        """Fichas del bloque i."""
         o, bs, _ = self.index[i]
         raw = zlib.decompress(self.data[o:o + bs])
         q, out = 0, []
@@ -193,15 +213,18 @@ class Reader:
             q += n
         return out
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Record]:
+        """Todas las fichas, en el orden del archivo."""
         for i in range(len(self.index)):
             yield from self.block(i)
 
-    def find(self, word):
+    def find(self, word: str) -> list[Record]:
+        """Fichas de una palabra: la exacta o, si no está, las que comparten clave."""
         import bisect
         k = sort_key(word, self.table)
         i = max(0, bisect.bisect_right(self.keys, k) - 1)
         hits = []
+        # words with same key can spill into the next or previous block
         for j in (i - 1, i, i + 1):
             if 0 <= j < len(self.index):
                 hits += [(w, b) for w, b in self.block(j) if sort_key(w, self.table) == k]

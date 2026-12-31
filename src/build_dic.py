@@ -38,8 +38,15 @@ import re
 import sys
 import zlib
 from collections import defaultdict
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Sequence
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+
+Entry = dict[str, Any]                                    # kaikki.org JSON: entry or sense
+EnSense = tuple[str, str, list[str], list[str], str]      # pos, gloss, tags, topics, example
+Relations = dict[str, dict[str, set[str]]]                # word → {related word: parts of speech}
+Section = tuple[str, str]                                 # lemma, html
 
 TAGS = {
     "colloquial": "coloquial", "outdated": "anticuado", "obsolete": "desusado", "derogatory": "despectivo",
@@ -207,7 +214,10 @@ ACCUS = ("lo", "la", "los", "las")
 ONE = ("me", "te", "se", "le", "lo", "la", "nos", "os", "les", "los", "las")
 
 
-def _cl(ones, firsts=(), extra=()):
+def _cl(
+    ones: tuple[str, ...], firsts: tuple[str, ...] = (), extra: Iterable[tuple[str, ...]] = ()
+) -> list[tuple[str, ...]]:
+    """Combinaciones de pronombres: sueltos, primero + lo/la/los/las y extras."""
     return [(c,) for c in ones] + [(a, b) for a in firsts for b in ACCUS] + list(extra)
 
 
@@ -234,11 +244,12 @@ PROD_PREFIXES = (
 )
 
 
-def esc(s):
+def esc(s: str) -> str:
+    """Escapa HTML; deja las comillas."""
     return html.escape(s, quote=False)
 
 
-def bare_verb(w, lemmas):
+def bare_verb(w: str, lemmas: set[str]) -> str | None:
     """quitarse → quitar, sacármelo → sacar, sonreírse → sonreír: el infinitivo sin sus pronombres, si es lema."""
     for _ in range(2):
         c = next((c for c in sorted(ONE, key=len, reverse=True) if w.endswith(c) and len(w) > len(c) + 2), None)
@@ -251,9 +262,10 @@ def bare_verb(w, lemmas):
     return None
 
 
-def nuclei(w):
+def nuclei(w: str) -> list[list[int]]:
     """Núcleos silábicos de w: [[posiciones de sus vocales]], con diptongos y triptongos juntos."""
-    out, prev_strong, prev_vowel = [], False, False
+    out: list[list[int]] = []
+    prev_strong, prev_vowel = False, False
     for i, c in enumerate(w):
         silent = c == "u" and 0 < i < len(w) - 1 and w[i - 1] in "qg" and w[i + 1] in "eiéí"   # que, gui
         if c not in VOWELS or silent:
@@ -268,7 +280,7 @@ def nuclei(w):
     return out
 
 
-def stressed(w):
+def stressed(w: str) -> int:
     """Núcleo tónico de w (índice en nuclei(w))."""
     ns = nuclei(w)
     for k, n in enumerate(ns):
@@ -279,7 +291,7 @@ def stressed(w):
     return len(ns) - 2 if w[-1] in VOWELS or w[-1] in "ns" else len(ns) - 1
 
 
-def attach(base, clitics):
+def attach(base: str, clitics: tuple[str, ...]) -> str:
     """Verbo + pronombres con la tilde que toque: dijo + le → díjole, dando + se + lo → dándoselo,
     sentad + os → sentaos, digamos + se + lo → digámoselo."""
     k = stressed(base)
@@ -292,7 +304,7 @@ def attach(base, clitics):
 
     w = base + "".join(clitics)
 
-    def hiatus(i):          # la tilde de reír, oír, vestíos se escribe siempre
+    def hiatus(i: int) -> bool:  # la tilde de reír, oír, vestíos se escribe siempre
         return w[i] in "íú" and ((i > 0 and w[i - 1] in "aeoáéó") or (i + 1 < len(w) and w[i + 1] in "aeoáéó"))
     w = "".join(UNACC[c] if c in UNACC and i < len(base) and not hiatus(i) else c for i, c in enumerate(w))
     ns = nuclei(w)
@@ -303,11 +315,13 @@ def attach(base, clitics):
     return w[:i] + ACC[w[i]] + w[i + 1:]
 
 
-def clean_gloss(g):
+def clean_gloss(g: str | None) -> str:
+    """Quita subíndices, notas y restos de wikitexto."""
     return WIKI_NOTE.sub("", WIKI_JUNK.sub("", SUBSCRIPT.sub("", g or ""))).strip()
 
 
-def _stem_match(a, b):
+def _stem_match(a: str, b: str) -> bool:
+    """True si el prefijo común es casi toda la palabra corta."""
     shorter = min(len(a), len(b))
     if shorter < 4:
         return False
@@ -319,7 +333,7 @@ def _stem_match(a, b):
     return cp >= 5 or (cp >= 4 and cp >= shorter - 2)
 
 
-def shares_stem(w1, w2):
+def shares_stem(w1: str, w2: str) -> bool:
     """True si dos palabras comparten raíz, incluso con prefijo (desdeñoso/desdén, insoslayable/soslayar)."""
     a, b = fold(w1), fold(w2)
     if a == b:
@@ -334,7 +348,8 @@ def shares_stem(w1, w2):
     return False
 
 
-def labels(sense):
+def labels(sense: Entry) -> list[str]:
+    """Etiquetas de uso y tema en español, sin repetir."""
     out = []
     for t in sense.get("tags", []):
         if t in TAGS and TAGS[t] not in out:
@@ -348,14 +363,15 @@ def labels(sense):
     return out
 
 
-def short_ref(ref):
+def short_ref(ref: str | None) -> str:
+    """Referencia de un ejemplo: dos primeras partes, 90 caracteres."""
     ref = re.sub(r"\s+", " ", ref or "").strip()
     parts = [p.strip() for p in ref.split(". ") if p.strip()]
     r = ". ".join(parts[:2])
     return r[:90] + ("…" if len(r) > 90 else "")
 
 
-def form_target(gloss):
+def form_target(gloss: str) -> str | None:
     """«Forma del femenino de vilipendiado, participio de vilipendiar.» → «vilipendiar»."""
     first = gloss.split("\n")[0]
     first = re.split(r"\s+o\s+de\s+", first)[0]
@@ -363,7 +379,7 @@ def form_target(gloss):
     return clean_gloss(m[-1].group(1)) if m else None
 
 
-def junk_target(gloss):
+def junk_target(gloss: str) -> str | None:
     """Lema al que remite una definición que no es tal («Participio de vilipendiar.»); None si es de verdad."""
     g = clean_gloss(gloss)
     if not g or len(g) > 250 or not FORM_RE.match(g):
@@ -371,7 +387,7 @@ def junk_target(gloss):
     return form_target(g)
 
 
-def classify(s):
+def classify(s: Entry) -> tuple[str, Any]:
     """('real', None) · ('form', [lemas]) · ('pointer', (tipo, destino)) · ('skip', None)"""
     g = clean_gloss(" ".join(x for x in s.get("glosses", []) if x))
     tags = s.get("tags", [])
@@ -399,12 +415,12 @@ def classify(s):
     return "real", None
 
 
-def real_senses(e):
+def real_senses(e: Entry) -> list[Entry]:
     """Acepciones con definición de verdad (para gen_diarias.py)."""
     return [s for s in e.get("senses", []) if classify(s)[0] == "real"]
 
 
-def fold(s):
+def fold(s: str) -> str:
     """Clave sin tildes ni eñe, como la que usa el ebook para buscar."""
     tr = str.maketrans("áéíóúüñÁÉÍÓÚÜÑàèìòùâêîôûäëïö", "aeiouunAEIOUUNaeiouaeiouaeio")
     return s.translate(tr).lower()
@@ -412,10 +428,12 @@ def fold(s):
 
 # ---------- fuentes ----------
 
-def jsonl(path):
+def jsonl(path: str) -> Iterator[Entry]:
+    """Entradas en español de un JSONL, con o sin gzip."""
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8") as f:
         for line in f:
+            # cheap text filter: skip json.loads on other languages
             if '"lang_code": "es"' not in line:
                 continue
             e = json.loads(line)
@@ -423,7 +441,9 @@ def jsonl(path):
                 yield e
 
 
-def load_es(path):
+def load_es(path: str) -> list[Entry]:
+    """Wikcionario español, sin campos que no se usan. Con caché."""
+    # parsing takes minutes; cache valid while newer than source
     cache = path + ".pkl"
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return pickle.load(open(cache, "rb"))
@@ -439,9 +459,10 @@ def load_es(path):
     return out
 
 
-def load_en_relations(path):
+def load_en_relations(path: str) -> tuple[Relations, Relations]:
     """palabra → {sinónimo: categorías}, palabra → {antónimo: categorías}"""
-    syn, ant = defaultdict(dict), defaultdict(dict)
+    syn: Relations = defaultdict(dict)
+    ant: Relations = defaultdict(dict)
     for e in jsonl(path):
         w = e.get("word", "").strip()
         pos = POS_GROUP.get(e.get("pos"), e.get("pos")) or ""
@@ -456,7 +477,7 @@ def load_en_relations(path):
     return syn, ant
 
 
-def load_la(path):
+def load_la(path: str) -> list[Entry]:
     """Locuciones y refranes latinos con definición en español dentro de eswikt.jsonl.gz."""
     cache = path + ".la.pkl"
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
@@ -486,7 +507,8 @@ def load_la(path):
     return out
 
 
-def good_en_word(w):
+def good_en_word(w: str) -> bool:
+    """Descarta nombres propios, cifras y frases hechas de guía de viaje."""
     if not w or len(w) > 80 or BAD_EN_KEY.match(w):
         return False
     if " " not in w:
@@ -495,13 +517,14 @@ def good_en_word(w):
     return bool(s) and s[0].islower() and any(c.isalpha() for c in s)
 
 
-def load_en_glosses(path):
+def load_en_glosses(path: str) -> tuple[dict[str, tuple[list[EnSense], list[str]]], dict[str, str]]:
     """(en_rich, en_alt): palabra → ([(categoría, definición, tags, topics, ejemplo)], [formas])
     y variantes ortográficas limpias (remplazar → reemplazar) del Wikcionario inglés."""
     cache = path[:-len(".jsonl.gz")] + ".rich.pkl" if path.endswith(".jsonl.gz") else path + ".rich.pkl"
     if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
         return pickle.load(open(cache, "rb"))
-    out, alt = {}, {}
+    out: dict[str, tuple[list[EnSense], list[str]]] = {}
+    alt: dict[str, str] = {}
     for e in jsonl(path):
         w, pos = e.get("word", "").strip(), e.get("pos")
         if pos not in POS_ES or not good_en_word(w):
@@ -540,8 +563,10 @@ def load_en_glosses(path):
     return out, alt
 
 
-def load_wordnet(mcr_path, wn_dir):
-    syn2w, w2syn = defaultdict(list), defaultdict(list)
+def load_wordnet(mcr_path: str, wn_dir: str) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, set[str]]]:
+    """significado → palabras, palabra → significados, significado → significados antónimos"""
+    syn2w: dict[str, list[str]] = defaultdict(list)
+    w2syn: dict[str, list[str]] = defaultdict(list)
     for line in open(mcr_path, encoding="utf-8"):
         p = line.rstrip("\n").split("\t")
         if len(p) != 3 or p[1] != "spa:lemma":
@@ -555,6 +580,7 @@ def load_wordnet(mcr_path, wn_dir):
         for line in open(os.path.join(wn_dir, fn), encoding="latin-1"):
             if line.startswith("  "):
                 continue
+            # offset, lex file, type, word count (hex), words, pointer count, pointers of 4 fields; "!" = antonym
             parts = line.split(" | ")[0].split()
             off, ss_type = parts[0], parts[2]
             i = 4 + 2 * int(parts[3], 16)
@@ -569,7 +595,8 @@ def load_wordnet(mcr_path, wn_dir):
     return syn2w, w2syn, ant
 
 
-def load_freq(path):
+def load_freq(path: str) -> dict[str, int]:
+    """palabra → apariciones en subtítulos"""
     freq = {}
     for line in open(path, encoding="utf-8"):
         p = line.split()
@@ -581,13 +608,16 @@ def load_freq(path):
 # ---------- diccionario ----------
 
 class Dic:
-    def __init__(self, src):
+    """Une todas las fuentes en memoria y redacta la ficha de cada palabra."""
+
+    def __init__(self, src: str | Path) -> None:
+        """Carga las fuentes de src y calcula relaciones, expresiones y derivadas."""
         print("leyendo el Wikcionario…", file=sys.stderr)
-        self.entries = defaultdict(list)     # palabra → entradas con acepciones reales o remisiones
-        self.forms = defaultdict(set)        # forma → lemas
-        self.pointer_only = {}               # palabra sin acepciones propias → (tipo, destino)
-        self.real = set()
-        empty = {}                           # páginas sin definiciones: sonreír, retroceder
+        self.entries: dict[str, list[Entry]] = defaultdict(list)  # palabra → entradas con acepciones reales o remisiones
+        self.forms: dict[str, set[str]] = defaultdict(set)  # forma → lemas
+        self.pointer_only: dict[str, tuple[str, str]] = {}  # palabra sin acepciones propias → (tipo, destino)
+        self.real: set[str] = set()  # words with own definition
+        empty: dict[str, Entry] = {}  # páginas sin definiciones: sonreír, retroceder
         for e in load_es(os.path.join(src, "eswikt.jsonl.gz")):
             w = e.get("word", "").strip()
             if not w or len(w) > 80:
@@ -637,9 +667,9 @@ class Dic:
         print(f"lemas: {len(self.real)} (latín: {n_la}, con definición en inglés: {len(self.english)})  "
               f"remisiones: {len(self.pointer_only)}  formas: {len(self.forms)}", file=sys.stderr)
 
-        self._resolved = {}
+        self._resolved: dict[str, list[str]] = {}
         # frecuencia de la familia: el lema y sus formas que no son lemas por sí mismas
-        self.fam = defaultdict(int)
+        self.fam: dict[str, int] = defaultdict(int)
         for w in self.real:
             self.fam[w] += self.freq.get(w.lower(), 0)
         for f in self.forms:
@@ -651,7 +681,7 @@ class Dic:
                 # una forma compartida (pienso: pensar y piensar) solo cuenta para los lemas del eswikt
                 for l in [l for l in ls if l not in self.from_en] or ls:
                     self.fam[l] += n
-        self.quality = {}
+        self.quality: dict[str, float] = {}
         for w in self.real:
             ok = any(k == "real" and not (set(s.get("tags", [])) & WEAK_TAGS)
                      for e in self.entries[w] for s, (k, _) in zip(e.get("senses", []), e["_cls"]))
@@ -666,7 +696,7 @@ class Dic:
         self._expressions()
         self._derived()
 
-    def _english(self, src, empty):
+    def _english(self, src: str | Path, empty: dict[str, Entry]) -> None:
         """Completa las palabras y locuciones que el Wikcionario español no define (páginas vacías tras
         borrar el DRAE, formas sin lema, locuciones, refranes y léxico literario/técnico) con el
         Wikcionario inglés (traducido en definiciones_es.tsv), sus variantes ortográficas y
@@ -688,10 +718,11 @@ class Dic:
                 p = line.rstrip("\n").split("\t")
                 if len(p) == 3 and not line.startswith("#") and p[2].strip():
                     es_empty[(p[0], p[1])] = p[2].strip()
-        self.english = set()    # palabras con alguna acepción aún sin traducir
-        self.from_en = set()    # palabras que vienen solo de enwikt (no eran página de eswikt)
+        self.english: set[str] = set()  # palabras con alguna acepción aún sin traducir
+        self.from_en: set[str] = set()  # palabras que vienen solo de enwikt (no eran página de eswikt)
 
-        def to_verb():
+        def to_verb() -> int:
+            """Enlaza formas con pronombre a su verbo (quitarse → quitar)."""
             n = 0
             for t in {t for ts in self.forms.values() for t in ts if t not in self.entries and t not in self.forms}:
                 v = bare_verb(t, self.real)
@@ -801,7 +832,7 @@ class Dic:
 
     # --- formas y remisiones ---
 
-    def resolve(self, w, depth=0, seen=None):
+    def resolve(self, w: str, depth: int = 0, seen: set[str] | None = None) -> list[str]:
         """Lemas con definición de verdad a los que lleva una palabra (vilipendiada → vilipendiar)."""
         if depth == 0 and w in self._resolved:
             return self._resolved[w]
@@ -823,10 +854,11 @@ class Dic:
             self._resolved[w] = out
         return out
 
-    def weight(self, w):
+    def weight(self, w: str) -> float:
+        """Uso de la familia, rebajado si la palabra es rara."""
         return self.fam.get(w, 0) * self.quality.get(w, 1.0)
 
-    def lemma_of(self, w):
+    def lemma_of(self, w: str) -> str | None:
         """La palabra tal cual si es lema; si no, su lema más usado."""
         if w in self.real:
             return w
@@ -835,7 +867,8 @@ class Dic:
             return max(r, key=self.weight)
         return None
 
-    def first_gloss(self, w):
+    def first_gloss(self, w: str) -> str | None:
+        """Primera definición de verdad de w o de su lema."""
         l = self.lemma_of(w)
         if not l:
             return None
@@ -847,11 +880,13 @@ class Dic:
 
     # --- sinónimos y antónimos ---
 
-    def _relations(self, src):
+    def _relations(self, src: str | Path) -> None:
+        """Relaciones inversas del Wikcionario, del inglés y del WordNet."""
         print("relaciones…", file=sys.stderr)
         # inversas: si «respeto» da «desdén» como antónimo, «desdén» tiene «respeto» como antónimo
-        self.inv_syn, self.inv_ant = defaultdict(dict), defaultdict(dict)
-        self.known = defaultdict(set)       # lo que el Wikcionario ya relaciona con la palabra
+        self.inv_syn: Relations = defaultdict(dict)
+        self.inv_ant: Relations = defaultdict(dict)
+        self.known: dict[str, set[str]] = defaultdict(set)  # lo que el Wikcionario ya relaciona con la palabra
         for w, es in self.entries.items():
             for e in es:
                 pos = POS_GROUP.get(e.get("pos"), e.get("pos")) or ""
@@ -863,6 +898,7 @@ class Dic:
                         if x and x != w:
                             idx = [i.strip() for i in re.split(r"[,;]", it.get("sense_index", "") or "") if i.strip()]
                             weak = bool(idx) and all(marked.get(i, False) for i in idx)
+                            # "~" = only regional, slang or dated senses: scores less in extra_relations
                             inv[x].setdefault(w, set()).add(pos + ("~" if weak else ""))
                             if key == "synonyms":
                                 self.known[w].add(x)
@@ -890,15 +926,16 @@ class Dic:
 
     # --- expresiones ---
 
-    def _expressions(self):
+    def _expressions(self) -> None:
         """Locuciones y refranes, y las palabras con las que se encuentran.
 
         Salen de las entradas de varias palabras del Wikcionario y de las que cada página cita en sus
         secciones de locuciones y refranes (con su significado cuando lo trae). Una cita tiene que
         contener la palabra de su página: así se descartan trozos rotos como «de espaldas» en «gato»."""
         print("expresiones…", file=sys.stderr)
-        self.expr_def, self.expr_rank = {}, {}
-        cited = defaultdict(set)
+        self.expr_def: dict[str, str] = {}  # expression → meaning
+        self.expr_rank: dict[str, int] = {}  # 0 idiom, 1 cited only, 2 compound noun
+        cited: dict[str, set[str]] = defaultdict(set)
         for w, es in self.entries.items():
             if " " not in w or w[0].isupper() or len(w) > 80 or w not in self.real:
                 continue
@@ -941,9 +978,9 @@ class Dic:
                             elif field == "proverbs":
                                 self.expr_def[p] = ""
                                 self.expr_rank[p] = 1
-        self.expr_by_word = defaultdict(set)     # palabra tal como aparece → expresiones
-        self.expr_by_lemma = defaultdict(set)    # lema → expresiones
-        self.expr_key = defaultdict(set)         # expresión → palabras por las que más se identifica
+        self.expr_by_word: dict[str, set[str]] = defaultdict(set)  # palabra tal como aparece → expresiones
+        self.expr_by_lemma: dict[str, set[str]] = defaultdict(set)  # lema → expresiones
+        self.expr_key: dict[str, set[str | None]] = defaultdict(set)  # expresión → palabras por las que más se identifica
         for p in self.expr_def:
             toks = [t.lower() for t in TOKEN.findall(p)]
             toks = [t for t in toks if t not in STOP and len(t) >= 3]
@@ -963,7 +1000,7 @@ class Dic:
         print(f"expresiones: {len(self.expr_def)}  palabras que llevan a alguna: "
               f"{len(set(self.expr_by_word) | set(self.expr_by_lemma))}", file=sys.stderr)
 
-    def expressions(self, w, surface_only=False):
+    def expressions(self, w: str, surface_only: bool = False) -> list[str]:
         """Expresiones de una palabra: primero las que dependen de ella, luego las locuciones de verdad."""
         ps = set(self.expr_by_word.get(w.lower(), ()))
         if not surface_only:
@@ -972,7 +1009,8 @@ class Dic:
         return sorted(ps, key=lambda p: (w not in self.expr_key[p] and w.lower() not in self.expr_key[p],
                                          self.expr_rank.get(p, 1), not self.expr_def.get(p), len(p), p))
 
-    def expr_html(self, title, ps, n):
+    def expr_html(self, title: str, ps: list[str], n: int) -> str:
+        """Lista de hasta n expresiones con su significado; vacía si no hay."""
         lines = []
         for p in ps[:n]:
             d = self.expr_def.get(p, "")
@@ -983,7 +1021,7 @@ class Dic:
             lines.append(f"<i>(y {len(ps) - n} más)</i>")
         return f"<i>{title}:</i><br/>" + "<br/>".join(lines) if lines else ""
 
-    def expr_entry(self, p):
+    def expr_entry(self, p: str) -> str:
         """Ficha de una locución o refrán citado que no tiene entrada propia."""
         d = self.expr_def.get(p)
         if not d:
@@ -993,7 +1031,7 @@ class Dic:
 
     # --- palabras derivadas ---
 
-    def _derived(self):
+    def _derived(self) -> None:
         """Palabras que el Wikcionario no trae pero se entienden por su base: adverbios en -mente
         (ineluctablemente → ineluctable), verbos con pronombres pegados (menoscabándolo, decírselo,
         siéntate, díjole), superlativos (guapísima), diminutivos (hermanita) y adjetivos en -nte
@@ -1005,15 +1043,16 @@ class Dic:
         (deprimente no es «deprimen + te»). Superlativos, diminutivos y adjetivos en -nte, solo si
         aparecen en esa lista."""
         print("derivadas…", file=sys.stderr)
-        self.derived = defaultdict(list)          # palabra → [(base, nota)]
+        self.derived: dict[str, list[tuple[str, str]]] = defaultdict(list)  # palabra → [(base, nota)]
         # lo que solo tiene la definición inglesa también se deduce; para adverbios en -mente de enwikt,
         # además de su definición en español, se añade debajo la ficha del adjetivo base (abyectamente → abyecto)
         taken = {fold(w) for w in set(self.entries) | set(self.forms) | set(self.expr_def) if w not in self.english}
         taken_es = {fold(w) for w in set(self.entries) | set(self.forms) | set(self.expr_def)
                     if w not in self.english and w not in self.from_en}
-        done, other = set(), set()
+        done: set[tuple[str, str]] = set()
+        other: set[str] = set()
 
-        def add(w, base, note, exact=False, allow_en=False):
+        def add(w: str, base: str, note: str, exact: bool = False, allow_en: bool = False) -> None:
             """exact (verbos con pronombres): basta con que no exista tal cual (verte, aunque exista verté)
             o que lo que exista sea otra cosa (dime, aunque haya un «dime» sustantivo)."""
             if (fold(w), base) in done:
@@ -1029,10 +1068,11 @@ class Dic:
             done.add((fold(w), base))
             self.derived[w].append((base, note))
 
-        def pos_of(w):
+        def pos_of(w: str) -> set[str | None]:
+            """Categorías gramaticales de w."""
             return {e.get("pos") for e in self.entries.get(w, ())}
 
-        ffreq = defaultdict(int)                  # frecuencia sin tildes: en los subtítulos faltan muchas
+        ffreq: dict[str, int] = defaultdict(int)  # frecuencia sin tildes: en los subtítulos faltan muchas
         for w, n in self.freq.items():
             ffreq[fold(w)] += n
 
@@ -1054,7 +1094,8 @@ class Dic:
                 add(w, b, f"adverbio: de manera {b}")
 
         # superlativos y diminutivos que aparecen en la lista de frecuencias
-        sup_bases, dim_bases = {}, {}
+        sup_bases: dict[str, str] = {}
+        dim_bases: dict[str, str] = {}
         for w in set(self.real) | set(self.forms):
             if not w.islower() or " " in w or len(w) < 3:
                 continue
@@ -1093,7 +1134,7 @@ class Dic:
                     add(w, b, f"{kind} de {b}")
 
         # prefijos productivos inequívocos (antivicio, autosabotaje, sobrecompensar, superdivertido…)
-        pref_bases = {}
+        pref_bases: dict[str, str] = {}
         for w in self.real - self.from_en:
             if w.islower() and " " not in w and len(w) >= 5 and w.isalpha() and pos_of(w) & {"noun", "adj", "verb", "adv"}:
                 pref_bases.setdefault(fold(w), w)
@@ -1143,7 +1184,7 @@ class Dic:
                     add(w, src, " + ".join((base,) + cl), exact=True)
         print(f"derivadas: {n_other} y verbos con pronombres: {len(self.derived) - n_other}", file=sys.stderr)
 
-    def verb_bases(self, v, finite=False):
+    def verb_bases(self, v: str, finite: bool = False) -> list[tuple[str, str]]:
         """[(clase, forma)] de un verbo para pegarle pronombres: infinitivo, gerundio, imperativos y,
         para la literatura de antes, algunas formas conjugadas («antiguo»). finite: con el presente."""
         out = [("infinitivo", v)]
@@ -1174,13 +1215,13 @@ class Dic:
             break
         return list(dict.fromkeys(out))
 
-    def likeliest(self, bases, cands):
+    def likeliest(self, bases: dict[str, str], cands: list[str]) -> str | None:
         """La más usada de las palabras candidatas que existen (pececito → pez, no «pece»)."""
         found = [bases[fold(c)] for c in cands if fold(c) in bases]
         return max(found, key=lambda b: self.weight(self.lemma_of(b) or b)) if found else None
 
     @staticmethod
-    def superlative_bases(s, suf):
+    def superlative_bases(s: str, suf: str) -> list[str]:
         """Palabras de las que puede salir un superlativo (s + ísim/érrim + o, a, os, as)."""
         if suf == "érrim":
             return [s + "re", s + "ro", s + "o"]                       # libérrimo, misérrimo
@@ -1201,7 +1242,7 @@ class Dic:
         return out
 
     @staticmethod
-    def diminutive_bases(s, suf, end):
+    def diminutive_bases(s: str, suf: str, end: str) -> list[str]:
         """Palabras de las que puede salir un diminutivo (s + suf + end), con su mismo género y número."""
         pl = ("s", "es") if end.endswith("s") else ("",)
         if suf in ("it", "ill"):                                       # hermanita, lejitos, poquito, amiguito
@@ -1216,9 +1257,9 @@ class Dic:
             out.append(s[:-1] + "z")                                   # pececito, lucecita
         return out
 
-    def derived_parts(self, w, short_cache, skip=()):
+    def derived_parts(self, w: str, short_cache: dict[str, str], skip: Sequence[str] = ()) -> list[Section]:
         """Secciones de una palabra derivada: [(lema, html)] con su base y lo que significa."""
-        parts = []
+        parts: list[Section] = []
         for src, note in self.derived.get(w, ()):
             for l in ([src] if src in self.real else self.sections(src)[:2]):
                 if l in skip or any(l == x for x, _ in parts):
@@ -1229,7 +1270,7 @@ class Dic:
                     parts.append((l, f"<b>{esc(w)}</b> → <b>{esc(l)}</b> <i>({esc(note)})</i><br/>" + short_cache[l]))
         return parts
 
-    def norm_candidate(self, c, w):
+    def norm_candidate(self, c: str | None, w: str) -> str | None:
         """Lema de un sinónimo propuesto, o None si no sirve (es la propia palabra, una forma suya…)."""
         c = clean_gloss(c)
         if not c or c == w or len(c) > 40:
@@ -1257,12 +1298,14 @@ class Dic:
             return None
         return l
 
-    def rank(self, cands):
+    def rank(self, cands: dict[str, int]) -> list[str]:
         """{palabra: puntos} → los que tienen al menos 2, ordenados: más puntos, mejor calidad, más frecuente."""
         good = [c for c in cands if cands[c] >= 2]
         return sorted(good, key=lambda c: (-cands[c], -self.quality.get(c, 1.0), -self.freq.get(c.lower(), 0), c))
 
-    def extra_relations(self, w, shown_syn, shown_ant, pos, has_syn):
+    def extra_relations(
+        self, w: str, shown_syn: set[str], shown_ant: set[str], pos: set[str | None], has_syn: bool
+    ) -> tuple[list[str], list[str]]:
         """Sinónimos y antónimos que no vienen en las acepciones del Wikcionario en español.
 
         Cada indicio suma: lista inversa del Wikcionario o Wikcionario inglés, 2 puntos (1 si la acepción
@@ -1271,9 +1314,11 @@ class Dic:
         Si el Wikcionario no da ningún sinónimo, el WordNet cuenta 2 puntos cuando la palabra tiene pocos
         significados. Entra lo que llega a 2 puntos, es de la misma categoría gramatical que lo mostrado
         y no es un arcaísmo."""
-        syn, ant = defaultdict(int), defaultdict(int)
+        syn: dict[str, int] = defaultdict(int)
+        ant: dict[str, int] = defaultdict(int)
 
-        def add(d, c, shown, pts, cpos=None):
+        def add(d: dict[str, int], c: str, shown: set[str], pts: int, cpos: set[str] | None = None) -> None:
+            """Suma puntos a c si es de la misma categoría y aún no se muestra."""
             if cpos is not None:
                 ok = {p.rstrip("~") for p in cpos} & pos
                 if not ok:
@@ -1299,7 +1344,7 @@ class Dic:
         synsets = [s for s in all_syn if POS_GROUP[s[-1]] in pos]
         few = len(all_syn) <= 3
         alone = not (has_syn or self.inv_syn.get(w) or self.en_syn.get(w)) and len(all_syn) <= 5
-        same = set()
+        same: set[str] = set()
         for s in synsets:
             same.update(self.syn2w[s])
         for s in synsets:
@@ -1322,8 +1367,9 @@ class Dic:
     # --- fichas ---
 
     @staticmethod
-    def by_idx(items, w):
-        d = defaultdict(list)
+    def by_idx(items: list[Entry] | None, w: str) -> dict[str, list[str]]:
+        """número de acepción → palabras relacionadas ('' si no lo indica)"""
+        d: dict[str, list[str]] = defaultdict(list)
         for it in items or []:
             x = clean_gloss(it.get("word"))
             if not x or x == w:
@@ -1334,11 +1380,12 @@ class Dic:
                     d[i.strip()].append(x)
         return d
 
-    def sort_rel(self, xs, n):
+    def sort_rel(self, xs: Iterable[str | None], n: int) -> list[str]:
+        """Las n más usadas, limpias y sin repetir."""
         xs = [clean_gloss(x) for x in xs if x]
         return list(dict.fromkeys(sorted(xs, key=lambda c: -self.freq.get(c.lower(), 0))))[:n]
 
-    def non_circular_gloss(self, target, source_w, depth=0):
+    def non_circular_gloss(self, target: str, source_w: str, depth: int = 0) -> str | None:
         """Primera definición real y sustancial de target que no vuelva en círculo a source_w;
         si solo tiene glosas breves derivativas (calidad de vehemente, acción de consternar), sigue 1 salto más."""
         fs = fold(source_w)
@@ -1382,7 +1429,7 @@ class Dic:
             g += "."
         return g
 
-    def circular_gloss(self, w, g, seen, depth=0):
+    def circular_gloss(self, w: str, g: str, seen: set[str], depth: int = 0) -> tuple[str, str] | None:
         """Si la definición g de w depende de su raíz o de una palabra poco común (desdeñoso → desdén,
         insoslayable → soslayar, vituperable → vituperar, basáltico → basalto), devuelve (lema, glosa breve)."""
         if not g or " " in w or len(w) < 4 or len(g) > 125 or PAREN_EXPLAIN.search(g):
@@ -1431,12 +1478,15 @@ class Dic:
                         return l, tg
         return None
 
-    def article(self, w, full=True, max_senses=None):
+    def article(self, w: str, full: bool = True, max_senses: int | None = None) -> str:
         """Ficha de una palabra con todas sus categorías gramaticales."""
         parts = []
         etym = None
         total = 0
-        shown_syn, shown_ant, shown_pos, shown_circ = set(), set(), set(), set()
+        shown_syn: set[str] = set()
+        shown_ant: set[str] = set()
+        shown_pos: set[str | None] = set()
+        shown_circ: set[str] = set()
         max_circ = 3 if full else 2
         has_syn = False
         for e in self.entries.get(w, []):
@@ -1538,7 +1588,7 @@ class Dic:
                 body += "<br/><br/>" + ex
         return body
 
-    def sections(self, w):
+    def sections(self, w: str) -> list[str]:
         """Lemas que se muestran para una palabra: la propia si tiene un sentido general (clavo antes que
         clavar); si no, el más usado primero (casas → casa antes que «casas», anticuado y regional)."""
         others = sorted((l for l in self.resolve(w) if l != w), key=lambda l: -self.weight(l))
@@ -1548,7 +1598,7 @@ class Dic:
             return [w] + others
         return sorted([w] + others, key=lambda l: (-self.weight(l), l != w))
 
-    def path(self, w, l):
+    def path(self, w: str, l: str) -> list[str]:
         """Camino de formas y remisiones de w a l: [w, …, l]."""
         stack, seen = [[w]], set()
         while stack:
@@ -1565,7 +1615,7 @@ class Dic:
             stack += [p + [y] for y in nxt]
         return [w, l]
 
-    def body(self, w, full_cache, short_cache):
+    def body(self, w: str, full_cache: dict[str, str], short_cache: dict[str, str]) -> list[Section]:
         """Secciones de la ficha: [(lema, html)], la más usada primero."""
         secs = self.sections(w)
         der = self.derived_parts(w, short_cache, skip=secs[:4]) if w in self.derived else []
@@ -1614,9 +1664,9 @@ class Dic:
         return [x for x in parts if x[1]]
 
 
-def fit(body):
+def fit(body: str) -> str:
     """Recorta la ficha para que el registro comprimido quepa en un bloque del lector."""
-    def ok(b):
+    def ok(b: str) -> bool:
         raw = b.encode("utf-8")
         return len(raw) <= MAX_BODY and len(zlib.compress(raw, 9)) <= MAX_COMP
     if ok(body):
@@ -1631,11 +1681,13 @@ def fit(body):
             return b + "<br/>…"
 
 
-def build_tsv(src, out_path):
+def build_tsv(src: str | Path, out_path: str | Path) -> None:
+    """Redacta todas las fichas y las guarda en un TSV: palabra<TAB>html."""
     d = Dic(src)
     words = set(d.entries) | set(d.forms) | set(d.expr_def) | set(d.expr_by_word) | set(d.derived)
-    full_cache, short_cache = {}, {}
-    bodies = {}
+    full_cache: dict[str, str] = {}
+    short_cache: dict[str, str] = {}
+    bodies: dict[str, list[Section]] = {}
     for i, w in enumerate(sorted(words)):
         b = d.body(w, full_cache, short_cache)
         if b:
@@ -1659,11 +1711,12 @@ def build_tsv(src, out_path):
                 bodies[w] = [(key, b)]
     print(f"fichas: {len(bodies)}", file=sys.stderr)
 
-    groups = defaultdict(list)
+    # reader search ignores accents: words with same key share one entry
+    groups: dict[str, list[str]] = defaultdict(list)
     for w in bodies:
         groups[fold(w)].append(w)
 
-    def tok(w):
+    def tok(w: str) -> int:
         return d.freq.get(w.lower(), 0)
 
     order = sorted(bodies, key=lambda w: (fold(w), -tok(w), w))

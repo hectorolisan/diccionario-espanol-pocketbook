@@ -21,6 +21,7 @@ DIC_PATH = OUTPUT_DIR / "Espanol_Wikcionario_2026.dic"
 
 def to_markup(body: str) -> str:
     """Convierte el HTML de una ficha en marcado de rich."""
+    # escape first: brackets in a definition are text, not rich markup
     text = re.sub(r"<[bh]r/>", "\n", escape(body))
     text = re.sub(r"<(/?[bi])>", r"[\1]", text)
     return html.unescape(text)
@@ -63,13 +64,14 @@ def dump(dic_path: Path, tsv_path: Path) -> None:
     print_styled(message=f"✓ TSV guardado en: {escape(str(tsv_path))}\n", color="green")
 
 
-def main():
+def main() -> None:
     """Función principal que maneja la ejecución del script."""
     # Redirected output defaults to the Windows code page, which lacks these characters
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
     command, *args = sys.argv[1:] or [""]
+    # optional .dic goes before the words
     dic_path = DIC_PATH
     if command in ("find", "dump") and args and args[0].endswith(".dic"):
         dic_path = Path(args.pop(0))
