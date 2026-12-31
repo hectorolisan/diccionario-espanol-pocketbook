@@ -1,8 +1,8 @@
 Licencias de este repositorio
 =============================
 
-1. Datos lexicográficos y diccionario compilado (`*.tsv`, `lang_es_v2/`, `Espanol_Wikcionario_2026.dic`)
---------------------------------------------------------------------------------------------------------
+1. Datos lexicográficos y diccionario compilado (`data/`, `Espanol_Wikcionario_2026.dic`)
+-----------------------------------------------------------------------------------------
 Publicados bajo licencia **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)**.
 Texto completo: https://creativecommons.org/licenses/by-sa/4.0/
 
@@ -12,8 +12,8 @@ Atribución de fuentes:
 - WordNet 3.0 de Princeton University (licencia WordNet).
 - Frecuencias de FrequencyWords (hermitdave/FrequencyWords, CC BY-SA 4.0).
 
-2. Código fuente (`build_dic.py`, `sdic.py`, `make_dic.sh`)
------------------------------------------------------------
+2. Código fuente (`main.py`, `decorators.py`, `src/`)
+-----------------------------------------------------
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

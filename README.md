@@ -8,6 +8,8 @@ Diccionario monolingüe de español en formato nativo de **PocketBook** (`Espano
 - **28.615 locuciones, expresiones y refranes** indexados tanto por frase completa como en cada palabra clave.
 - **Sinónimos, antónimos, palabras afines, ejemplos y etimologías** en un archivo compacto de **52,0 MB**.
 
+![Portada de Diccionario Español PocketBook](public/cover.webp)
+
 ## Descarga directa
 
 Descarga el archivo listo para usar desde la última publicación en Releases:
@@ -81,35 +83,90 @@ armarse la marimorena · locución verbal
 
 ## Regenerar o consultar desde el código fuente
 
-No hace falta ninguna dependencia externa más allá de **Python 3** (solo biblioteca estándar) y `curl`/`unzip`:
+### Requisitos
 
-```sh
-# Descargar fuentes (~500 MB) y regenerar Espanol_Wikcionario_2026.dic (~10-15 min)
-./make_dic.sh
+- Python 3.10 o superior
+- pip (gestor de paquetes de Python)
+- Unos 2 GB de disco y 6 GB de memoria para generar el diccionario completo
 
-# Consultar palabras directamente en el archivo .dic
-python3 sdic.py find Espanol_Wikcionario_2026.dic vilipendiada sonreír "a carta cabal" zeitgeist
+### Preparación
 
-# Volcar el diccionario a TSV
-python3 sdic.py dump Espanol_Wikcionario_2026.dic salida.tsv
+1. Clona el repositorio o descarga los archivos del proyecto.
+
+```bash
+git clone git@github.com:hectorOliSan/diccionario-espanol-pocketbook.git
 ```
 
-### Estructura del repositorio
+2. Crea un entorno virtual:
 
-- `build_dic.py` — Generador completo del diccionario a partir de las fuentes abiertas y los TSV locales.
-- `sdic.py` — Lector y escritor nativo del formato binario SDIC de PocketBook (bloques zlib ≤ 4 KB e índice disperso UTF-16).
-- `make_dic.sh` — Descarga las fuentes y compila `Espanol_Wikcionario_2026.dic`.
-- `lang_es_v2/` — Metadatos, tabla de plegado (`collates.txt`), morfemas y teclado para el formato SDIC.
-- `definiciones_es.tsv` — 56.675 definiciones en español para palabras, locuciones y refranes sin definición en el Wikcionario español.
-- `definiciones_vacias_es.tsv` — 1.907 definiciones para páginas vacías del Wikcionario español sin entrada inglesa.
-- `refranes_es.tsv` — 388 explicaciones de refranes citados sin significado en el Wikcionario.
-- `suplemento.tsv` — 164 fichas y variantes de locuciones latinas y extranjerismos cultos.
+```bash
+python -m venv .venv
+```
+
+3. Activa el entorno virtual:
+
+```bash
+source .venv/bin/activate     # Linux/macOS
+.venv\Scripts\activate        # Windows
+```
+
+4. Instala las dependencias:
+
+```bash
+pip install -r requirements.txt
+```
+
+### Uso
+
+```bash
+# Descargar las fuentes que falten y generar output/Espanol_Wikcionario_2026.dic (~10-15 min)
+python main.py build [carpeta_fuentes]
+
+# Consultar palabras o locuciones
+python main.py find [archivo.dic] vilipendiada sonreír "a carta cabal" zeitgeist
+
+# Volcar el diccionario a TSV
+python main.py dump [archivo.dic] salida.tsv
+```
+
+- `[carpeta_fuentes]`: carpeta de las fuentes descargadas (por defecto, `fuentes/`).
+- `[archivo.dic]`: diccionario que se consulta o vuelca (por defecto, el generado en `output/`).
+
+### Estructura del proyecto
+
+```
+diccionario-espanol-pocketbook/
+├── data/
+│   ├── lang_es_v2/                # Metadatos, tabla de plegado, morfemas y teclado del formato SDIC
+│   ├── definiciones_es.tsv        # 56.675 definiciones de palabras, locuciones y refranes sin definición en el Wikcionario español
+│   ├── definiciones_vacias_es.tsv # 1.907 definiciones de páginas vacías sin entrada inglesa
+│   ├── refranes_es.tsv            # 388 explicaciones de refranes citados sin significado
+│   └── suplemento.tsv             # 164 fichas y variantes de locuciones latinas y extranjerismos cultos
+├── fuentes/                       # Fuentes descargadas (se crea al generar)
+├── output/                        # Diccionario generado (se crea al generar)
+├── public/
+│   └── cover.webp
+├── src/
+│   ├── build_dic.py               # Genera las fichas a partir de las fuentes y los TSV
+│   ├── download.py                # Descarga las fuentes
+│   └── sdic.py                    # Lee y escribe el formato binario SDIC de PocketBook
+├── main.py                        # Punto de entrada: build, find y dump
+├── decorators.py                  # Manejo de errores y mensajes con estilo
+├── requirements.txt               # Dependencias
+├── .gitignore
+├── LICENSE
+└── README.md
+```
+
+### Dependencias
+
+- `rich`: colores y estilos en la terminal
 
 ## Fuentes y licencia
 
-- **Datos del diccionario (`*.tsv`, `lang_es_v2/`, `.dic`):** licencia **[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)**, a partir de:
+- **Datos del diccionario (`data/`, `.dic`):** licencia **[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)**, a partir de:
   - [Wikcionario](https://es.wiktionary.org/) en español e inglés vía [kaikki.org](https://kaikki.org/) (CC BY-SA 4.0).
   - WordNet español del [MCR / omw-data](https://github.com/omwn/omw-data) (CC BY 3.0).
   - [WordNet 3.0](https://wordnet.princeton.edu/) de la Universidad de Princeton.
   - Listas de frecuencia de [FrequencyWords](https://github.com/hermitdave/FrequencyWords) (CC BY-SA 4.0).
-- **Código (`build_dic.py`, `sdic.py`, `make_dic.sh`):** licencia **MIT** (ver [LICENSE](LICENSE)).
+- **Código (`main.py`, `decorators.py`, `src/`):** licencia **MIT** (ver [LICENSE](LICENSE)).
